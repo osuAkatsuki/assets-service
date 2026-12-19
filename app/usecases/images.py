@@ -165,10 +165,12 @@ async def delete_image(
     authorization: AbstractAuthorization,
 ) -> None | Error:
     for ext in ["png", "jpg", "jpeg", "gif", "webp"]:
-        await s3.delete(
+        deleted = await s3.delete(
             file_name=f"{no_ext_file_name}.{ext}",
             directory=image_type.get_s3_folder(),
         )
+        if not deleted:
+            return Error("Service Unavailable", ErrorCode.SERVICE_UNAVAILABLE)
 
     logging.info(
         "Deleted image",
