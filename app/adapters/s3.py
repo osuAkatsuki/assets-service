@@ -62,14 +62,17 @@ async def download(file_name: str, directory: str) -> DownloadResponse | None:
     }
 
 
-async def delete(file_name: str, directory: str) -> None:
+async def delete(file_name: str, directory: str) -> bool:
+    """Returns whether the file is gone, which includes that it never existed."""
     try:
         await app.clients.s3_client.delete_object(
             Bucket=settings.AWS_S3_BUCKET_NAME,
             Key=f"{directory}/{file_name}",
         )
     except app.clients.s3_client.exceptions.NoSuchKey:
-        return None
+        return True
     except (botocore.exceptions.BotoCoreError, botocore.exceptions.ClientError) as exc:
-        logging.error("Failed to download file from S3", exc_info=exc)
-        return None
+        logging.error("Failed to delete file from S3", exc_info=exc)
+        return False
+
+    return True
