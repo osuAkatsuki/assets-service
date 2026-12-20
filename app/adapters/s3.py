@@ -75,7 +75,11 @@ async def download(
             return NoDownload.NOT_MODIFIED
         logging.error("Failed to download file from S3", exc_info=exc)
         return NoDownload.FAILED
-    except (botocore.exceptions.BotoCoreError, aiohttp.ClientError, TimeoutError) as exc:
+    except (
+        botocore.exceptions.BotoCoreError,
+        aiohttp.ClientError,
+        TimeoutError,
+    ) as exc:
         logging.error("Failed to download file from S3", exc_info=exc)
         return NoDownload.FAILED
 

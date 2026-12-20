@@ -65,6 +65,8 @@ def main() -> int:
         host=settings.APP_HOST,
         port=settings.APP_PORT,
         access_log=False,
+        # nginx keeps idle connections open for an hour, and has to close them before this does.
+        timeout_keep_alive=2 * 60 * 60,
     )
     return 0
 
