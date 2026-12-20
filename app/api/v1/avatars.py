@@ -3,13 +3,14 @@ import logging
 from fastapi import APIRouter
 from fastapi import Depends
 from fastapi import File
+from fastapi import Header
 from fastapi import Response
 
 import app.usecases.images
 import settings
-from app.adapters import s3
 from app.api.authorization import AdminAuthorization
 from app.api.authorization import authorize_admin
+from app.api.v1.responses import picture_response
 from app.errors import Error
 from app.errors import ErrorCode
 from app.usecases.images import ImageType
@@ -54,35 +55,22 @@ async def upload_avatar(
 
 @router.get("/api/v1/avatars/{file_path:path}")
 @router.get("/public/api/v1/avatars/{file_path:path}")
-async def get_avatar(file_path: str):
+async def get_avatar(
+    file_path: str,
+    if_none_match: str | None = Header(None),
+):
     if ".." in file_path or "/" in file_path:
         return Response(status_code=404)
 
     if not file_path.endswith(".png"):
         file_path += ".png"
 
-    download_response = await s3.download(file_path, "avatars")
-    if download_response is None:
-        # fallback to a default avatar so we don't need to
-        # duplicate the default avatar for all of our userbase
-        download_response = await s3.download(
-            file_name=settings.DEFAULT_AVATAR_FILENAME,
-            directory="avatars",
-        )
-        if download_response is None:
-            logging.warning(
-                "Failed to serve non-existent user avatar and default avatar is missing",
-                extra={"file_path": file_path},
-            )
-            return Response(status_code=404)
-
-        file_path = settings.DEFAULT_AVATAR_FILENAME
-
-    logging.debug("Served user avatar", extra={"file_path": file_path})
-
-    return Response(
-        content=download_response["body"],
-        media_type=download_response["content_type"],
+    return await picture_response(
+        directory=ImageType.USER_AVATAR.get_s3_folder(),
+        file_name=file_path,
+        # Most players never choose an avatar, so there's one for all of them.
+        default_file_name=settings.DEFAULT_AVATAR_FILENAME,
+        known_etag=if_none_match,
     )
 
 

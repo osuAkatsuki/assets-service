@@ -1,4 +1,6 @@
 black
+httpx
 pre-commit
+pytest
 reorder-python-imports
 types-aiobotocore[rekognition,s3]

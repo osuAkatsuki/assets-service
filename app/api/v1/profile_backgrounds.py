@@ -2,12 +2,13 @@ import logging
 
 from fastapi import APIRouter
 from fastapi import Depends
+from fastapi import Header
 from fastapi import Response
 
 import app.usecases.images
-from app.adapters import s3
 from app.api.authorization import AdminAuthorization
 from app.api.authorization import authorize_admin
+from app.api.v1.responses import picture_response
 from app.errors import Error
 from app.errors import ErrorCode
 from app.usecases.images import ImageType
@@ -30,29 +31,17 @@ def _get_status_code_for_error(error_code: ErrorCode) -> int:
 
 @router.get("/api/v1/profile-backgrounds/{file_path:path}")
 @router.get("/public/api/v1/profile-backgrounds/{file_path:path}")
-async def get_profile_background(file_path: str):
+async def get_profile_background(
+    file_path: str,
+    if_none_match: str | None = Header(None),
+):
     if ".." in file_path or "/" in file_path:
         return Response(status_code=404)
 
-    download_response = await s3.download(
+    return await picture_response(
+        directory=ImageType.USER_PROFILE_BACKGROUND.get_s3_folder(),
         file_name=file_path,
-        directory="profile-backgrounds",
-    )
-    if download_response is None:
-        logging.warning(
-            "Failed to serve non-existent user profile background",
-            extra={"file_path": file_path},
-        )
-        return Response(status_code=404)
-
-    logging.debug(
-        "Served user profile background",
-        extra={"file_path": file_path},
-    )
-
-    return Response(
-        content=download_response["body"],
-        media_type=download_response["content_type"],
+        known_etag=if_none_match,
     )
 
 
