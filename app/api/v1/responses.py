@@ -4,9 +4,9 @@ from fastapi import Response
 
 from app.adapters import s3
 
-# Browsers show what they have right away, and look for a newer version in the background. So a new picture shows up
-# for others after a minute, on the second page that has it.
-KEEP_AND_REFRESH = "public, max-age=60, stale-while-revalidate=86400"
+# Despite its name, browsers keep the picture. They only ask each time whether it's still the same, so a new one shows up
+# right away.
+KEEP_BUT_ASK = "no-cache"
 
 
 async def picture_response(
@@ -25,12 +25,12 @@ async def picture_response(
             return Response(
                 content=download.body,
                 media_type=download.content_type,
-                headers={"Cache-Control": KEEP_AND_REFRESH, "ETag": download.etag},
+                headers={"Cache-Control": KEEP_BUT_ASK, "ETag": download.etag},
             )
         if download is s3.NoDownload.NOT_MODIFIED and known_etag is not None:
             return Response(
                 status_code=304,
-                headers={"Cache-Control": KEEP_AND_REFRESH, "ETag": known_etag},
+                headers={"Cache-Control": KEEP_BUT_ASK, "ETag": known_etag},
             )
         if download is s3.NoDownload.FAILED:
             # Not the default picture, which would stay after the failure is over.

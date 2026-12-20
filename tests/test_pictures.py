@@ -22,7 +22,7 @@ def test_pictures_are_only_sent_again_after_they_changed(
     storage.files[key] = b"old"
     first = client.get(address)
     assert (first.status_code, first.content) == (200, b"old")
-    assert "stale-while-revalidate" in first.headers["cache-control"]
+    assert first.headers["cache-control"] == "no-cache"
 
     known = {"If-None-Match": first.headers["etag"]}
     same = client.get(address, headers=known)
