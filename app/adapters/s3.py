@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import logging
+from dataclasses import dataclass
+from enum import Enum
 from typing import Any
-from typing import TypedDict
 
+import aiohttp
 import botocore.exceptions
 
 import app.clients
@@ -36,30 +39,51 @@ async def upload(
     return None
 
 
-class DownloadResponse(TypedDict):
+@dataclass(frozen=True)
+class Download:
     body: bytes
     content_type: str
+    etag: str
 
 
-async def download(file_name: str, directory: str) -> DownloadResponse | None:
+class NoDownload(Enum):
+    NOT_FOUND = "not_found"
+    NOT_MODIFIED = "not_modified"
+    FAILED = "failed"
+
+
+async def download(
+    file_name: str,
+    directory: str,
+    known_etag: str | None = None,
+) -> Download | NoDownload:
+    """Returns the file, unless its version is the one with `known_etag`."""
+    condition: dict[str, Any] = (
+        {} if known_etag is None else {"IfNoneMatch": known_etag}
+    )
     try:
         response = await app.clients.s3_client.get_object(
             Bucket=settings.AWS_S3_BUCKET_NAME,
             Key=f"{directory}/{file_name}",
+            **condition,
         )
+        body = await response["Body"].read()
     except app.clients.s3_client.exceptions.NoSuchKey:
-        return None
-    except (botocore.exceptions.BotoCoreError, botocore.exceptions.ClientError) as exc:
+        return NoDownload.NOT_FOUND
+    except botocore.exceptions.ClientError as exc:
+        if exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode") == 304:
+            return NoDownload.NOT_MODIFIED
         logging.error("Failed to download file from S3", exc_info=exc)
-        return None
+        return NoDownload.FAILED
+    except (botocore.exceptions.BotoCoreError, aiohttp.ClientError, TimeoutError) as exc:
+        logging.error("Failed to download file from S3", exc_info=exc)
+        return NoDownload.FAILED
 
-    body = await response["Body"].read()
-    content_type = response["ContentType"]
-
-    return {
-        "body": body,
-        "content_type": content_type,
-    }
+    return Download(
+        body=body,
+        content_type=response["ContentType"],
+        etag=response["ETag"],
+    )
 
 
 async def delete(file_name: str, directory: str) -> bool:

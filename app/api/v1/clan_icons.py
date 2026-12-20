@@ -3,13 +3,13 @@ import logging
 from fastapi import APIRouter
 from fastapi import Depends
 from fastapi import File
+from fastapi import Header
 from fastapi import Response
 
 import app.usecases.images
-import settings
-from app.adapters import s3
 from app.api.authorization import AdminAuthorization
 from app.api.authorization import authorize_admin
+from app.api.v1.responses import picture_response
 from app.errors import Error
 from app.errors import ErrorCode
 from app.usecases.images import ImageType
@@ -54,24 +54,15 @@ async def upload_clan_icon(
 
 @router.get("/api/v1/clan-icons/{file_path:path}")
 @router.get("/public/api/v1/clan-icons/{file_path:path}")
-async def get_clan_icon(file_path: str):
+async def get_clan_icon(
+    file_path: str,
+    if_none_match: str | None = Header(None),
+):
     if ".." in file_path or "/" in file_path:
         return Response(status_code=404)
 
-    download_response = await s3.download(
-        file_path,
+    return await picture_response(
         directory=ImageType.CLAN_ICON.get_s3_folder(),
-    )
-    if download_response is None:
-        logging.warning(
-            "Failed to serve non-existent clan icon",
-            extra={"file_path": file_path},
-        )
-        return Response(status_code=404)
-
-    logging.debug("Served clan icon", extra={"file_path": file_path})
-
-    return Response(
-        content=download_response["body"],
-        media_type=download_response["content_type"],
+        file_name=file_path,
+        known_etag=if_none_match,
     )
