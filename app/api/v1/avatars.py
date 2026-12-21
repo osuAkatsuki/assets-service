@@ -2,7 +2,6 @@ import logging
 
 from fastapi import APIRouter
 from fastapi import Depends
-from fastapi import File
 from fastapi import Header
 from fastapi import Response
 
@@ -21,8 +20,6 @@ router = APIRouter()
 def _get_status_code_for_error(error_code: ErrorCode) -> int:
     try:
         return {
-            ErrorCode.INVALID_CONTENT: 400,
-            ErrorCode.INAPPROPRIATE_CONTENT: 400,
             ErrorCode.SERVICE_UNAVAILABLE: 503,
         }[error_code]
     except KeyError:
@@ -33,27 +30,6 @@ def _get_status_code_for_error(error_code: ErrorCode) -> int:
         return 500
 
 
-@router.post("/api/v1/users/{user_id}/avatar")
-async def upload_avatar(
-    user_id: int,
-    file_content: bytes = File(...),
-    authorization: AdminAuthorization = Depends(authorize_admin),
-):
-    data = await app.usecases.images.upload_image(
-        image_type=ImageType.USER_AVATAR,
-        image_content=file_content,
-        no_ext_file_name=f"{user_id}",
-        authorization=authorization,
-    )
-    if isinstance(data, Error):
-        return Response(
-            status_code=_get_status_code_for_error(data.code),
-            content=data.user_feedback,
-        )
-    return Response(status_code=204)
-
-
-@router.get("/api/v1/avatars/{file_path:path}")
 @router.get("/public/api/v1/avatars/{file_path:path}")
 async def get_avatar(
     file_path: str,

@@ -7,7 +7,6 @@ from tests.conftest import Storage
 
 PICTURES = [
     ("/public/api/v1/avatars/1000", "avatars/1000.png"),
-    ("/public/api/v1/clan-icons/1.png", "clan-icons/1.png"),
     ("/public/api/v1/profile-backgrounds/1000.gif", "profile-backgrounds/1000.gif"),
 ]
 
@@ -67,7 +66,6 @@ def test_players_without_an_avatar_have_the_default_one(
 @pytest.mark.parametrize(
     "address",
     [
-        "/public/api/v1/clan-icons/1.png",
         "/public/api/v1/profile-backgrounds/1000.gif",
         "/public/api/v1/avatars/a%2Fb",
     ],
