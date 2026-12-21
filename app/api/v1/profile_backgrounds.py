@@ -29,7 +29,6 @@ def _get_status_code_for_error(error_code: ErrorCode) -> int:
         return 500
 
 
-@router.get("/api/v1/profile-backgrounds/{file_path:path}")
 @router.get("/public/api/v1/profile-backgrounds/{file_path:path}")
 async def get_profile_background(
     file_path: str,

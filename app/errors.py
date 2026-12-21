@@ -2,9 +2,6 @@ from enum import Enum
 
 
 class ErrorCode(str, Enum):
-    INVALID_CONTENT = "invalid_content"
-    INAPPROPRIATE_CONTENT = "inappropriate_content"
-
     SERVICE_UNAVAILABLE = "service_unavailable"
 
 

@@ -3,4 +3,4 @@ httpx
 pre-commit
 pytest
 reorder-python-imports
-types-aiobotocore[rekognition,s3]
+types-aiobotocore[s3]
