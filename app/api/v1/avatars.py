@@ -40,13 +40,13 @@ AVATAR_SIZES = {
 }
 
 
-@router.get("/public/api/v1/avatars/{side:int}/{user_id:int}")
+@router.get("/public/api/v1/avatars/{max_side:int}/{user_id:int}")
 async def get_small_avatar(
-    side: int,
+    max_side: int,
     user_id: int,
     if_none_match: str | None = Header(None),
 ):
-    cache_control = AVATAR_SIZES.get(side)
+    cache_control = AVATAR_SIZES.get(max_side)
     if cache_control is None:
         return Response(status_code=404)
 
@@ -56,7 +56,7 @@ async def get_small_avatar(
         default_file_name=settings.DEFAULT_AVATAR_FILENAME,
         known_etag=if_none_match,
         cache_control=cache_control,
-        side=side,
+        max_side=max_side,
     )
 
 

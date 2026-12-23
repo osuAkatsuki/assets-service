@@ -100,7 +100,7 @@ def opened(content: bytes) -> Image.Image:
 
 
 @pytest.mark.parametrize(
-    ("original", "side", "expected"),
+    ("original", "max_side", "expected"),
     [
         (picture((256, 256)), 136, (136, 136)),
         (picture((256, 128)), 136, (136, 68)),
@@ -114,11 +114,11 @@ def test_small_avatars_fit_and_keep_their_proportions(
     client: TestClient,
     storage: Storage,
     original: bytes,
-    side: int,
+    max_side: int,
     expected: tuple[int, int],
 ) -> None:
     storage.files["avatars/1000.png"] = original
-    response = client.get(f"/public/api/v1/avatars/{side}/1000")
+    response = client.get(f"/public/api/v1/avatars/{max_side}/1000")
     assert response.headers["content-type"] == "image/webp"
     assert opened(response.content).size == expected
 
@@ -164,16 +164,16 @@ def test_what_cannot_shrink_is_sent_as_it_is(
 
 
 @pytest.mark.parametrize(
-    ("side", "cache_control"),
+    ("max_side", "cache_control"),
     [(136, "public, max-age=300"), (256, "no-cache")],
 )
 def test_small_avatars_are_only_sent_again_after_they_changed(
     client: TestClient,
     storage: Storage,
-    side: int,
+    max_side: int,
     cache_control: str,
 ) -> None:
-    address = f"/public/api/v1/avatars/{side}/1000"
+    address = f"/public/api/v1/avatars/{max_side}/1000"
     storage.files["avatars/default.png"] = picture((350, 320), "JPEG")
     first = client.get(address)
     assert (first.status_code, first.headers["cache-control"]) == (200, cache_control)
@@ -186,7 +186,7 @@ def test_small_avatars_are_only_sent_again_after_they_changed(
 
     storage.files["avatars/1000.png"] = picture((256, 256))
     changed = client.get(address, headers={"If-None-Match": first.headers["etag"]})
-    assert opened(changed.content).size == (side, side)
+    assert opened(changed.content).size == (max_side, max_side)
 
 
 def test_sizes_are_not_mistaken_for_each_other(

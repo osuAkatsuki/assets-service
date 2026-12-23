@@ -17,7 +17,7 @@ class NotShrinkable(Exception):
     """The picture is animated, too big to open, or can't be read."""
 
 
-def shrink(picture: bytes, side: int) -> bytes:
+def shrink(picture: bytes, max_side: int) -> bytes:
     """Returns the picture as a WebP that fits into a square, with the same proportions. It never gets bigger."""
     try:
         with Image.open(io.BytesIO(picture), formats=FORMATS) as original:
@@ -28,7 +28,7 @@ def shrink(picture: bytes, side: int) -> bytes:
             # Cameras store how they were held, which a WebP without that information would lose.
             upright = ImageOps.exif_transpose(original)
             small = upright.convert("RGBA" if upright.has_transparency_data else "RGB")
-        small.thumbnail((side, side), Image.Resampling.LANCZOS)
+        small.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
         content = io.BytesIO()
         small.save(
             content,

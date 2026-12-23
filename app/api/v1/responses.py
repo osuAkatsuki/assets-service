@@ -23,25 +23,25 @@ async def picture_response(
     default_file_name: str | None = None,
     known_etag: str | None,
     cache_control: str = KEEP_BUT_ASK,
-    side: int | None = None,
+    max_side: int | None = None,
 ) -> Response:
     """
     Answers with a picture, or without a body if the client's version (its `If-None-Match`) is still the same. With a
-    `side`, the picture is a WebP that fits into a square of that many pixels.
+    `max_side`, the picture is a WebP that fits into a square of that many pixels.
     """
-    known_original = _etag_of_original(known_etag, side)
+    known_original = _etag_of_original(known_etag, max_side)
     for name in (file_name, default_file_name):
         if name is None:
             continue
         download = await s3.download(name, directory, known_original)
         if isinstance(download, s3.Download):
-            content, content_type = await _resized(download, side)
+            content, content_type = await _resized(download, max_side)
             return Response(
                 content=content,
                 media_type=content_type,
                 headers={
                     "Cache-Control": cache_control,
-                    "ETag": _etag(download.etag, side),
+                    "ETag": _etag(download.etag, max_side),
                 },
             )
         if download is s3.NoDownload.NOT_MODIFIED and known_original is not None:
@@ -49,7 +49,7 @@ async def picture_response(
                 status_code=304,
                 headers={
                     "Cache-Control": cache_control,
-                    "ETag": _etag(known_original, side),
+                    "ETag": _etag(known_original, max_side),
                 },
             )
         if download is s3.NoDownload.FAILED:
@@ -58,28 +58,30 @@ async def picture_response(
     return Response(status_code=404)
 
 
-async def _resized(download: s3.Download, side: int | None) -> tuple[bytes, str]:
-    if side is None:
+async def _resized(download: s3.Download, max_side: int | None) -> tuple[bytes, str]:
+    if max_side is None:
         return download.body, download.content_type
     try:
         async with _resizing:
-            content = await asyncio.to_thread(thumbnails.shrink, download.body, side)
+            content = await asyncio.to_thread(
+                thumbnails.shrink, download.body, max_side
+            )
     except thumbnails.NotShrinkable as exc:
         logging.warning("Sent a picture in its original size", exc_info=exc)
         return download.body, download.content_type
     return content, thumbnails.CONTENT_TYPE
 
 
-def _etag(original: str, side: int | None) -> str:
+def _etag(original: str, max_side: int | None) -> str:
     """Every size of a picture has an ETag of its own, from which the one of the original can be read."""
-    return original if side is None else f'{original[:-1]}-{side}"'
+    return original if max_side is None else f'{original[:-1]}-{max_side}"'
 
 
-def _etag_of_original(etag: str | None, side: int | None) -> str | None:
+def _etag_of_original(etag: str | None, max_side: int | None) -> str | None:
     """Returns the ETag that S3 knows, or None if `etag` isn't one of this size."""
-    if etag is None or side is None:
+    if etag is None or max_side is None:
         return etag
     # Proxies that compress an answer mark its ETag as weak.
     strong = etag.removeprefix("W/")
-    suffix = f'-{side}"'
+    suffix = f'-{max_side}"'
     return strong.removesuffix(suffix) + '"' if strong.endswith(suffix) else None
