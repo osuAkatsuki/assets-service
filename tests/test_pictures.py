@@ -142,6 +142,8 @@ def test_photos_stay_upright(client: TestClient, storage: Storage) -> None:
     [
         b"not a picture",
         picture((256, 256))[:60],
+        picture((256, 256), "BMP"),
+        picture((4097, 4096), mode="1"),
         picture(
             (256, 256),
             "GIF",

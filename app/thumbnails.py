@@ -9,6 +9,9 @@ CONTENT_TYPE = "image/webp"
 
 MAX_PIXELS = 4096 * 4096
 
+# Players upload the pictures, so Pillow's decoders for rarer formats stay out of reach.
+FORMATS = ("PNG", "JPEG", "GIF", "WEBP")
+
 
 class NotShrinkable(Exception):
     """The picture is animated, too big to open, or can't be read."""
@@ -17,7 +20,7 @@ class NotShrinkable(Exception):
 def shrink(picture: bytes, side: int) -> bytes:
     """Returns the picture as a WebP that fits into a square, with the same proportions. It never gets bigger."""
     try:
-        with Image.open(io.BytesIO(picture)) as original:
+        with Image.open(io.BytesIO(picture), formats=FORMATS) as original:
             if original.width * original.height > MAX_PIXELS:
                 raise NotShrinkable("too big")
             if getattr(original, "is_animated", False):
