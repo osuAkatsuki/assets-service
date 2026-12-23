@@ -64,7 +64,7 @@ async def _resized(download: s3.Download, max_side: int | None) -> tuple[bytes, 
     try:
         async with _resizing:
             content = await asyncio.to_thread(
-                thumbnails.shrink, download.body, max_side
+                thumbnails.shrink, download.body, max_side,
             )
     except thumbnails.NotShrinkable as exc:
         logging.warning("Sent a picture in its original size", exc_info=exc)
