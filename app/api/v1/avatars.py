@@ -11,6 +11,7 @@ from app.api.authorization import AdminAuthorization
 from app.api.authorization import authorize_admin
 from app.api.v1.responses import KEEP_BUT_ASK
 from app.api.v1.responses import picture_response
+from app.api.v1.responses import thumbnail_response
 from app.errors import Error
 from app.errors import ErrorCode
 from app.usecases.images import ImageType
@@ -50,13 +51,13 @@ async def get_small_avatar(
     if cache_control is None:
         return Response(status_code=404)
 
-    return await picture_response(
+    return await thumbnail_response(
         directory=ImageType.USER_AVATAR.get_s3_folder(),
         file_name=f"{user_id}.png",
         default_file_name=settings.DEFAULT_AVATAR_FILENAME,
         known_etag=if_none_match,
-        cache_control=cache_control,
         max_side=max_side,
+        cache_control=cache_control,
     )
 
 

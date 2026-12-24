@@ -22,7 +22,9 @@ for name in (
 os.environ["APP_PORT"] = "80"
 os.environ["DEFAULT_AVATAR_FILENAME"] = "default.png"
 
+import app.api.v1.responses
 import app.clients
+from app.thumbnail_cache import ThumbnailCache
 from main import asgi_app
 
 
@@ -38,6 +40,7 @@ class Storage:
     def __init__(self) -> None:
         self.files: dict[str, bytes] = {}
         self.broken = False
+        self.sent: list[str] = []
 
     async def get_object(
         self,
@@ -54,6 +57,7 @@ class Storage:
         etag = f'"{body.hex()}"'
         if IfNoneMatch == etag:
             raise _refusal(botocore.exceptions.ClientError, 304)
+        self.sent.append(Key)
         return {
             "Body": mock.Mock(read=mock.AsyncMock(return_value=body)),
             "ContentType": "image/png",
@@ -72,6 +76,11 @@ def _refusal(
 def storage(monkeypatch: pytest.MonkeyPatch) -> Storage:
     storage = Storage()
     monkeypatch.setattr(app.clients, "s3_client", storage, raising=False)
+    monkeypatch.setattr(
+        app.api.v1.responses,
+        "thumbnail_cache",
+        ThumbnailCache(max_bytes=1024 * 1024),
+    )
     return storage
 
 

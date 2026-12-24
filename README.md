@@ -10,7 +10,8 @@ through this service: akatsuki-api writes them to S3 directly.
 | `a.akatsuki.gg/136/1001` | A WebP of at most 136 × 136 pixels, for lists | For 5 minutes |
 | `a.akatsuki.gg/256/1001` | A WebP of at most 256 × 256 pixels | Yes, but they ask each time whether it changed |
 
-The small ones are made when they're asked for. Those that are animated, or that can't be read, are sent as they were
+The small ones are made when they're first asked for, and kept in memory, up to 64 MB. S3 is still asked each time whether
+the avatar changed. Those that are animated, or that can't be read, are sent as they were
 stored.
 
 For performance reasons, eventually this should likely be redesigned to proxy to a CDN.
