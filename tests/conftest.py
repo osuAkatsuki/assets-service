@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
-import time
 from collections.abc import AsyncIterator
 from typing import Any
 from unittest import mock
@@ -161,11 +160,8 @@ class Database:
         if "RELEASE_LOCK" in query:
             self.locked.remove(name)
             return 1
-        deadline = time.monotonic() + values["max_wait"]
-        while name in self.locked:
-            if time.monotonic() > deadline:
-                return 0
-            await asyncio.sleep(0.001)
+        if name in self.locked:
+            return 0
         self.locked.add(name)
         return 1
 
