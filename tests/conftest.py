@@ -172,11 +172,16 @@ def cloudflare(monkeypatch: pytest.MonkeyPatch) -> Cloudflare:
 
 
 class Database:
-    """Knows the queries about avatars, and forgets what a failed transaction did."""
+    """Knows the queries about uploads, and forgets what a failed transaction did."""
 
     def __init__(self) -> None:
         self.uploads: list[dict[str, Any]] = []
         self.avatar_upload_ids: dict[int, str | None] = {1001: None}
+        # An upload or a colour
+        self.profile_backgrounds: dict[int, str | None] = {1001: "#ff66aa"}
+        self.clans: dict[int, dict[str, str | None]] = {
+            7: {"icon_upload_id": None, "background_upload_id": None},
+        }
         self.locked: set[str] = set()
 
     @contextlib.asynccontextmanager
@@ -218,6 +223,13 @@ class Database:
                 <= upload["uploaded_by_user_id"]
                 <= values["last_id"]
             ]
+        if "clan_id = " in query:
+            return [
+                upload
+                for upload in self.uploads
+                if (upload["clan_id"], upload["type"])
+                == (values["clan_id"], values["type"])
+            ]
         return [
             upload
             for upload in self.uploads
@@ -229,11 +241,26 @@ class Database:
         if "INSERT INTO uploads" in query:
             self.uploads.append({"type": "avatar", **values})
             return 0
+        if "UPDATE clans" in query:
+            if values["clan_id"] not in self.clans:
+                return 0
+            self.clans[values["clan_id"]][_clan_column(query)] = values["upload_id"]
+            return 1
         user_id = values["user_id"]
         if user_id not in self.avatar_upload_ids:
             return 0
-        self.avatar_upload_ids[user_id] = values.get("upload_id")
+        if "profile_background_upload_id" in query:
+            self.profile_backgrounds[user_id] = values.get("upload_id")
+        else:
+            self.avatar_upload_ids[user_id] = values.get("upload_id")
         return 1
+
+
+def _clan_column(query: str) -> str:
+    (column,) = (
+        name for name in ("icon_upload_id", "background_upload_id") if name in query
+    )
+    return column
 
 
 @pytest.fixture

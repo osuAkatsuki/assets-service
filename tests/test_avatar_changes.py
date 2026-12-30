@@ -101,6 +101,7 @@ def test_an_avatar_is_stored_in_all_sizes_and_recorded(
         "id": upload_id,
         "type": "avatar",
         "uploaded_by_user_id": 1001,
+        "clan_id": None,
         "ip_address": "2001:db8::1",
         "user_agent": "Firefox",
         "original_sha256": hashlib.sha256(content).hexdigest(),
