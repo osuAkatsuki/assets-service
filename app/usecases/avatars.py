@@ -24,14 +24,11 @@ from app.usecases.uploads import NotStored
 from app.usecases.uploads import open_picture
 from app.usecases.uploads import store_files
 from app.usecases.uploads import Uploader
+from app.usecases.uploads import UserNotFound
 
 # How big the squares are, in pixels: for lists, and for pages about a single player. Smaller pictures don't get bigger.
 SIZES = (136, 256)
 GAME_SIZE = 256
-
-
-class UserNotFound(Exception):
-    pass
 
 
 @dataclass(frozen=True)

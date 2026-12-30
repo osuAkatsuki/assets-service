@@ -139,9 +139,7 @@ def test_each_picture_is_shown_where_it_belongs(
         upload(client, address, picture((30, 30))).json()["upload_id"]
         for address in (PROFILE_BACKGROUND, ICON, CLAN_BACKGROUND)
     )
-    assert database.profile_backgrounds == {
-        PLAYER: {"type": 1, "upload_id": background},
-    }
+    assert database.profile_backgrounds == {PLAYER: background}
     assert database.clans[CLAN] == {
         "icon_upload_id": icon,
         "background_upload_id": clan_background,
@@ -196,19 +194,25 @@ def test_animations_keep_their_timing(
     assert durations == [50, 200, 100, 1000]
 
 
-@pytest.mark.parametrize("content", [picture((40, 20)), gif((40, 20), 1)])
-def test_what_is_not_animated_stays_a_picture(
+def test_gifs_with_one_frame_are_ordinary_pictures(
     client: TestClient,
     upload_storage: UploadStorage,
     database: Database,
-    content: bytes,
 ) -> None:
-    response = upload(client, PROFILE_BACKGROUND, content)
-    assert response.status_code == 200
-    assert database.profile_backgrounds[PLAYER]["type"] == 1
+    response = upload(client, PROFILE_BACKGROUND, gif((1500, 20), 1))
+    files = public_files(upload_storage, response.json()["upload_id"])
+    assert Image.open(io.BytesIO(files["1200.webp"])).width == 1200
 
-    upload(client, PROFILE_BACKGROUND, gif((40, 20), 2))
-    assert database.profile_backgrounds[PLAYER]["type"] == 3
+
+def test_players_have_to_exist(
+    client: TestClient,
+    upload_storage: UploadStorage,
+    database: Database,
+) -> None:
+    address = "/api/v1/users/4242/profile-background"
+    response = upload(client, address, picture((30, 30)))
+    assert (response.status_code, response.json()) == (404, {"code": "user_not_found"})
+    assert database.uploads == []
 
 
 @pytest.mark.parametrize(
@@ -231,7 +235,7 @@ def test_huge_animations_are_refused(
 ) -> None:
     response = upload(client, PROFILE_BACKGROUND, content)
     assert (response.status_code, response.json()) == (422, {"code": "too_big"})
-    assert (upload_storage.files, database.profile_backgrounds) == ({}, {})
+    assert (upload_storage.files, database.uploads) == ({}, [])
 
 
 def test_animations_that_get_too_heavy_are_refused(
@@ -270,7 +274,8 @@ def test_nothing_changes_if_storing_fails(
     response = upload(client, address, picture((30, 30)))
     assert response.status_code == 503
     assert response.json() == {"code": "service_unavailable"}
-    assert (database.uploads, database.profile_backgrounds) == ([], {})
+    assert database.uploads == []
+    assert database.profile_backgrounds == {PLAYER: "#ff66aa"}
     assert set(database.clans[CLAN].values()) == {None}
 
 
@@ -354,7 +359,7 @@ def test_removing_a_profile_background_takes_all_of_the_players_down(
     upload_storage.refused_bucket = None
     assert client.delete(PROFILE_BACKGROUND, headers=AUTHORIZATION).status_code == 204
 
-    assert (database.profile_backgrounds, old_storage.files) == ({}, {})
+    assert (database.profile_backgrounds, old_storage.files) == ({PLAYER: None}, {})
     assert set(upload_storage.files) == {
         *(f"originals/{upload_id}" for upload_id in (*ids, icon)),
         f"public/uploads/{icon}/256.webp",

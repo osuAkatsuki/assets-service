@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
 
 from PIL import Image
 
@@ -10,9 +9,8 @@ from app import pictures
 from app.api.authorization import AbstractAuthorization
 from app.errors import Error
 from app.errors import ErrorCode
-from app.repositories import profile_backgrounds
 from app.repositories import uploads
-from app.repositories.profile_backgrounds import BackgroundType
+from app.repositories import users
 from app.repositories.uploads import UploadType
 from app.usecases import backgrounds
 from app.usecases.images import delete_image
@@ -22,45 +20,37 @@ from app.usecases.uploads import delete_public_files
 from app.usecases.uploads import open_picture
 from app.usecases.uploads import store_files
 from app.usecases.uploads import Uploader
-
-
-@dataclass(frozen=True)
-class ResizedBackground:
-    type: BackgroundType
-    webp_by_width: dict[int, bytes]
+from app.usecases.uploads import UserNotFound
 
 
 async def change(content: bytes, uploader: Uploader) -> str:
     """
     Makes a picture the background of the player's profile, and returns the upload's id. GIFs stay animated. Raises
-    `pictures.RefusedPicture` if it can't be used, and `Busy` and `NotStored` if it's worth trying again.
+    `pictures.RefusedPicture` if it can't be used, `Busy` and `NotStored` if it's worth trying again, and
+    `UserNotFound`.
     """
 
-    def resize(image: Image.Image) -> ResizedBackground:
+    def resize(image: Image.Image) -> dict[int, bytes]:
         animation = pictures.animated_webp(content)
         if animation is None:
-            return ResizedBackground(BackgroundType.IMAGE, backgrounds.resize(image))
+            return backgrounds.resize(image)
         # Animations keep their size. Nearly all are smaller than both widths.
-        return ResizedBackground(
-            BackgroundType.ANIMATION,
-            dict.fromkeys(backgrounds.WIDTHS, animation),
-        )
+        return dict.fromkeys(backgrounds.WIDTHS, animation)
 
-    upload, resized = await open_picture(
+    upload, webp_by_width = await open_picture(
         UploadType.PROFILE_BACKGROUND,
         content,
         uploader,
         resize,
     )
-    await store_files(
-        upload.id,
-        content,
-        upload.original_format,
-        resized.webp_by_width,
-    )
+    await store_files(upload.id, content, upload.original_format, webp_by_width)
     async with app.clients.database.transaction():
         await uploads.create(upload)
-        await profile_backgrounds.set_upload(uploader.user_id, upload.id, resized.type)
+        if not await users.set_profile_background_upload_id(
+            uploader.user_id,
+            upload.id,
+        ):
+            raise UserNotFound
 
     logging.info(
         "Changed a profile background",
@@ -73,7 +63,7 @@ async def remove(user_id: int, authorization: AbstractAuthorization) -> None | E
     """Also takes down the backgrounds that the player had before, whose addresses somebody may still have."""
     upload_ids = await uploads.fetch_ids_of_user(user_id, UploadType.PROFILE_BACKGROUND)
     # First, so that the player never shows a background whose files are gone.
-    await profile_backgrounds.delete(user_id)
+    await users.clear_profile_background(user_id)
     if not (
         await delete_public_files(upload_ids, backgrounds.WIDTHS)
         and await clear_public_files_from_cache(upload_ids)

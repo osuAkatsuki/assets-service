@@ -47,7 +47,7 @@ Removing keeps the originals. If it answers with an error, it can be sent again.
 
 Every picture that a player sends is an upload: a row in the `uploads` table of
 [mysql-database](https://github.com/osuAkatsuki/mysql-database), which stays when the picture is replaced or removed.
-`users.avatar_upload_id`, `profile_backgrounds.upload_id`, `clans.icon_upload_id` and `clans.background_upload_id` say which
+`users.avatar_upload_id`, `users.profile_background_upload_id`, `clans.icon_upload_id` and `clans.background_upload_id` say which
 one is shown. The files are in Cloudflare R2, and the game's copy of an avatar is in S3:
 
 | Bucket | File | |

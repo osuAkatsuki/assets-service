@@ -12,10 +12,10 @@ from pydantic import IPvAnyAddress
 
 from app import pictures
 from app.repositories.locks import AlreadyLocked
-from app.usecases.avatars import UserNotFound
 from app.usecases.clans import ClanNotFound
 from app.usecases.uploads import Busy
 from app.usecases.uploads import NotStored
+from app.usecases.uploads import UserNotFound
 
 MAX_INT = 2**31 - 1
 

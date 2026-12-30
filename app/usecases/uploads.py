@@ -48,6 +48,10 @@ class NotStored(Exception):
     pass
 
 
+class UserNotFound(Exception):
+    pass
+
+
 async def open_picture(
     upload_type: UploadType,
     content: bytes,

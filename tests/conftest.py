@@ -183,7 +183,8 @@ class Database:
     def __init__(self) -> None:
         self.uploads: list[dict[str, Any]] = []
         self.avatar_upload_ids: dict[int, str | None] = {1001: None}
-        self.profile_backgrounds: dict[int, dict[str, Any]] = {}
+        # An upload or a colour
+        self.profile_backgrounds: dict[int, str | None] = {1001: "#ff66aa"}
         self.clans: dict[int, dict[str, str | None]] = {
             7: {"icon_upload_id": None, "background_upload_id": None},
         }
@@ -252,18 +253,12 @@ class Database:
             self.clans[values["clan_id"]][_clan_column(query)] = values["upload_id"]
             return 1
         user_id = values["user_id"]
-        if "INSERT INTO profile_backgrounds" in query:
-            self.profile_backgrounds[user_id] = {
-                "type": values["type"],
-                "upload_id": values["upload_id"],
-            }
-            return 0
-        if "DELETE FROM profile_backgrounds" in query:
-            self.profile_backgrounds.pop(user_id, None)
-            return 0
         if user_id not in self.avatar_upload_ids:
             return 0
-        self.avatar_upload_ids[user_id] = values.get("upload_id")
+        if "profile_background_upload_id" in query:
+            self.profile_backgrounds[user_id] = values.get("upload_id")
+        else:
+            self.avatar_upload_ids[user_id] = values.get("upload_id")
         return 1
 
 
