@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import contextlib
 import os
+from collections.abc import AsyncIterator
 from unittest import mock
 
 import botocore.exceptions
@@ -76,6 +78,16 @@ class Storage:
             "ETag": etag,
         }
 
+    async def put_object(self, *, Bucket: str, Key: str, Body: bytes, **_: str) -> None:
+        if self.broken:
+            raise _refusal(botocore.exceptions.ClientError, 500)
+        self.files[Key] = Body
+
+    async def delete_object(self, *, Bucket: str, Key: str) -> None:
+        if self.broken:
+            raise _refusal(botocore.exceptions.ClientError, 500)
+        self.files.pop(Key, None)
+
 
 def _refusal(
     kind: type[botocore.exceptions.ClientError],
@@ -108,6 +120,11 @@ class UploadStorage:
             raise _refusal(botocore.exceptions.ClientError, 500)
         self.files[f"{Bucket}/{Key}"] = file
 
+    async def delete_object(self, *, Bucket: str, Key: str) -> None:
+        if Bucket == self.refused_bucket:
+            raise _refusal(botocore.exceptions.ClientError, 500)
+        self.files.pop(f"{Bucket}/{Key}", None)
+
 
 @pytest.fixture
 def upload_storage(monkeypatch: pytest.MonkeyPatch) -> UploadStorage:
@@ -116,9 +133,44 @@ def upload_storage(monkeypatch: pytest.MonkeyPatch) -> UploadStorage:
     return upload_storage
 
 
+class Database:
+    """Knows the queries about avatars, and forgets what a failed transaction did."""
+
+    def __init__(self) -> None:
+        self.uploads: list[dict[str, object]] = []
+        self.avatar_upload_ids: dict[object, object] = {1001: None}
+
+    @contextlib.asynccontextmanager
+    async def transaction(self) -> AsyncIterator[None]:
+        before = list(self.uploads), dict(self.avatar_upload_ids)
+        try:
+            yield
+        except BaseException:
+            self.uploads, self.avatar_upload_ids = before
+            raise
+
+    async def fetch_val(self, query: str, values: dict[str, object]) -> object:
+        return self.avatar_upload_ids.get(values["user_id"])
+
+    async def execute(self, query: str, values: dict[str, object]) -> int:
+        if "INSERT INTO uploads" in query:
+            self.uploads.append(values)
+            return 0
+        user_id, upload_id = values["user_id"], values["upload_id"]
+        if "SET avatar_upload_id = NULL" in query:
+            if self.avatar_upload_ids.get(user_id) != upload_id:
+                return 0
+            self.avatar_upload_ids[user_id] = None
+            return 1
+        if user_id not in self.avatar_upload_ids:
+            return 0
+        self.avatar_upload_ids[user_id] = upload_id
+        return 1
+
+
 @pytest.fixture
-def database(monkeypatch: pytest.MonkeyPatch) -> mock.Mock:
-    database = mock.Mock(execute=mock.AsyncMock())
+def database(monkeypatch: pytest.MonkeyPatch) -> Database:
+    database = Database()
     monkeypatch.setattr(app.clients, "database", database, raising=False)
     return database
 

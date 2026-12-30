@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
 import struct
-from unittest import mock
 
 import httpx
 import pytest
@@ -13,6 +13,9 @@ from PIL import Image
 from PIL import ImageCms
 
 from app import pictures
+from app.usecases import uploads
+from tests.conftest import Database
+from tests.conftest import Storage
 from tests.conftest import UploadStorage
 
 TURNED_RIGHT = 6
@@ -38,35 +41,42 @@ def picture_with_a_palette() -> bytes:
     return content.getvalue()
 
 
+PLAYER = 1001
+ADDRESS = f"/api/v1/users/{PLAYER}/avatar"
+AUTHORIZATION = {"X-Api-Key": "test"}
+
+
+@pytest.fixture(autouse=True)
+def game_storage(storage: Storage) -> Storage:
+    """Has the copies that the game shows."""
+    return storage
+
+
 def upload(
     client: TestClient,
     content: bytes,
+    address: str = ADDRESS,
     api_key: str = "test",
     **changes: str,
 ) -> httpx.Response:
-    return client.post(
-        "/api/v1/uploads",
-        data={
-            "type": "avatar",
-            "uploaded_by_user_id": "1001",
-            "ip_address": "2001:db8::1",
-            "user_agent": "Firefox",
-            **changes,
-        },
+    return client.put(
+        address,
+        data={"ip_address": "2001:db8::1", "user_agent": "Firefox", **changes},
         files={"file": content},
         headers={"X-Api-Key": api_key},
     )
 
 
-def test_an_upload_is_stored_in_all_sizes_and_recorded(
+def test_an_avatar_is_stored_in_all_sizes_and_recorded(
     client: TestClient,
     upload_storage: UploadStorage,
-    database: mock.Mock,
+    game_storage: Storage,
+    database: Database,
 ) -> None:
     content = picture((1000, 500), "JPEG")
     response = upload(client, content)
-    assert response.status_code == 201
-    upload_id = response.json()["id"]
+    assert response.status_code == 200
+    upload_id = response.json()["upload_id"]
 
     for size in (136, 256):
         file = upload_storage.files[f"public/uploads/{upload_id}/{size}.webp"]
@@ -75,7 +85,11 @@ def test_an_upload_is_stored_in_all_sizes_and_recorded(
         assert file["ContentType"] == "image/webp"
         assert "immutable" in file["CacheControl"]
 
-    row = database.execute.await_args.kwargs["values"]
+    with Image.open(io.BytesIO(game_storage.files["avatars/1001.png"])) as for_game:
+        assert (for_game.format, for_game.size) == ("PNG", (256, 256))
+
+    assert database.avatar_upload_ids == {PLAYER: upload_id}
+    (row,) = database.uploads
     assert upload_storage.files[f"originals/{upload_id}"]["Body"] == content
     assert len(upload_storage.files) == 3
     assert row == {
@@ -95,12 +109,12 @@ def test_an_upload_is_stored_in_all_sizes_and_recorded(
 def test_the_same_picture_twice_is_two_uploads(
     client: TestClient,
     upload_storage: UploadStorage,
-    database: mock.Mock,
+    database: Database,
 ) -> None:
     content = picture((10, 10))
-    ids = {upload(client, content).json()["id"] for _ in range(2)}
+    ids = {upload(client, content).json()["upload_id"] for _ in range(2)}
     assert len(ids) == 2
-    assert database.execute.await_count == 2
+    assert {row["id"] for row in database.uploads} == ids
 
 
 def public_size(
@@ -109,15 +123,17 @@ def public_size(
     content: bytes,
 ) -> Image.Image:
     response = upload(client, content)
-    assert response.status_code == 201
-    file = upload_storage.files[f"public/uploads/{response.json()['id']}/256.webp"]
+    assert response.status_code == 200
+    file = upload_storage.files[
+        f"public/uploads/{response.json()['upload_id']}/256.webp"
+    ]
     return Image.open(io.BytesIO(file["Body"]))
 
 
 def test_public_sizes_are_upright(
     client: TestClient,
     upload_storage: UploadStorage,
-    database: mock.Mock,
+    database: Database,
 ) -> None:
     # The width is a text, which Pillow's own function for turning photos fails on.
     text, number = 2, 3
@@ -146,7 +162,7 @@ def test_public_sizes_are_upright(
 def test_public_sizes_are_the_middle_of_the_picture(
     client: TestClient,
     upload_storage: UploadStorage,
-    database: mock.Mock,
+    database: Database,
     size: tuple[int, int],
     side: int,
 ) -> None:
@@ -165,7 +181,7 @@ def test_public_sizes_are_the_middle_of_the_picture(
 def test_pixel_art_stays_exact(
     client: TestClient,
     upload_storage: UploadStorage,
-    database: mock.Mock,
+    database: Database,
 ) -> None:
     art = Image.new("RGBA", (64, 64))
     for x in range(0, 64, 4):
@@ -185,7 +201,7 @@ def test_pixel_art_stays_exact(
 def test_public_sizes_have_nothing_else_from_the_file(
     client: TestClient,
     upload_storage: UploadStorage,
-    database: mock.Mock,
+    database: Database,
 ) -> None:
     exif = Image.Exif()
     exif[ExifTags.Base.Make] = "SECRET"
@@ -217,7 +233,7 @@ def test_public_sizes_have_nothing_else_from_the_file(
 def test_colours_stay_the_same(
     client: TestClient,
     upload_storage: UploadStorage,
-    database: mock.Mock,
+    database: Database,
     image: Image.Image,
     colour: tuple[int, ...],
 ) -> None:
@@ -232,28 +248,21 @@ def test_colours_stay_the_same(
 def test_missing_user_agents_are_fine(
     client: TestClient,
     upload_storage: UploadStorage,
-    database: mock.Mock,
+    database: Database,
 ) -> None:
-    assert upload(client, picture((10, 10)), user_agent="").status_code == 201
-    assert database.execute.await_args.kwargs["values"]["user_agent"] == ""
+    assert upload(client, picture((10, 10)), user_agent="").status_code == 200
+    assert database.uploads[0]["user_agent"] == ""
 
 
-@pytest.mark.parametrize(
-    "change",
-    [
-        {"ip_address": "fe80::1%" + "a" * 60},
-        {"ip_address": "localhost"},
-        {"uploaded_by_user_id": "3000000000"},
-        {"uploaded_by_user_id": "0"},
-    ],
-)
-def test_uploaders_that_the_table_cannot_have_are_refused_first(
+@pytest.mark.parametrize("ip_address", ["fe80::1%" + "a" * 60, "localhost"])
+def test_addresses_that_the_table_cannot_have_are_refused_first(
     client: TestClient,
     upload_storage: UploadStorage,
-    database: mock.Mock,
-    change: dict[str, str],
+    database: Database,
+    ip_address: str,
 ) -> None:
-    assert upload(client, picture((10, 10)), **change).status_code == 422
+    response = upload(client, picture((10, 10)), ip_address=ip_address)
+    assert response.status_code == 422
     assert not upload_storage.files
 
 
@@ -271,10 +280,10 @@ def photo_with_a_second_picture() -> bytes:
 def test_photos_with_several_pictures_are_jpegs(
     client: TestClient,
     upload_storage: UploadStorage,
-    database: mock.Mock,
+    database: Database,
 ) -> None:
-    assert upload(client, photo_with_a_second_picture()).status_code == 201
-    row = database.execute.await_args.kwargs["values"]
+    assert upload(client, photo_with_a_second_picture()).status_code == 200
+    (row,) = database.uploads
     assert row["original_format"] == "jpeg"
     original = upload_storage.files[f"originals/{row['id']}"]
     assert original["ContentType"] == "image/jpeg"
@@ -316,21 +325,21 @@ def test_photos_with_several_pictures_are_jpegs(
 def test_files_that_cannot_be_used_are_refused(
     client: TestClient,
     upload_storage: UploadStorage,
-    database: mock.Mock,
+    database: Database,
     content: bytes,
     code: str,
 ) -> None:
     response = upload(client, content)
     assert (response.status_code, response.json()) == (422, {"code": code})
     assert not upload_storage.files
-    database.execute.assert_not_awaited()
+    assert not database.uploads
 
 
 @pytest.mark.parametrize("bucket", ["public", "originals"])
-def test_an_upload_is_only_recorded_with_all_its_files(
+def test_an_avatar_only_changes_with_all_its_files(
     client: TestClient,
     upload_storage: UploadStorage,
-    database: mock.Mock,
+    database: Database,
     bucket: str,
 ) -> None:
     upload_storage.refused_bucket = bucket
@@ -339,13 +348,105 @@ def test_an_upload_is_only_recorded_with_all_its_files(
         503,
         {"code": "service_unavailable"},
     )
-    database.execute.assert_not_awaited()
+    assert not database.uploads
+    assert database.avatar_upload_ids == {PLAYER: None}
 
 
-def test_only_our_services_can_upload(
+def test_players_can_try_again_when_the_copy_for_the_game_fails(
     client: TestClient,
     upload_storage: UploadStorage,
-    database: mock.Mock,
+    game_storage: Storage,
+    database: Database,
+) -> None:
+    game_storage.broken = True
+    assert upload(client, picture((10, 10))).status_code == 503
+    game_storage.broken = False
+    response = upload(client, picture((10, 10)))
+    assert response.status_code == 200
+    assert database.avatar_upload_ids == {PLAYER: response.json()["upload_id"]}
+    assert "avatars/1001.png" in game_storage.files
+
+
+def test_players_that_do_not_exist_have_no_uploads(
+    client: TestClient,
+    upload_storage: UploadStorage,
+    game_storage: Storage,
+    database: Database,
+) -> None:
+    response = upload(client, picture((10, 10)), "/api/v1/users/1002/avatar")
+    assert (response.status_code, response.json()) == (404, {"code": "user_not_found"})
+    assert not database.uploads
+    assert not game_storage.files
+
+
+def test_uploads_do_not_wait_forever_for_others(
+    client: TestClient,
+    upload_storage: UploadStorage,
+    database: Database,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opening = asyncio.Lock()
+    asyncio.run(opening.acquire())
+    monkeypatch.setattr(uploads, "_opening", opening)
+    monkeypatch.setattr(uploads, "MAX_WAIT", 0.01)
+    response = upload(client, picture((10, 10)))
+    assert (response.status_code, response.json()) == (503, {"code": "busy"})
+
+
+def test_a_removed_avatar_is_gone_except_for_its_original(
+    client: TestClient,
+    upload_storage: UploadStorage,
+    game_storage: Storage,
+    database: Database,
+) -> None:
+    upload_id = upload(client, picture((10, 10))).json()["upload_id"]
+    response = client.delete(ADDRESS, headers=AUTHORIZATION)
+    assert response.status_code == 204
+    assert upload_storage.files.keys() == {f"originals/{upload_id}"}
+    assert not game_storage.files
+    assert database.avatar_upload_ids == {PLAYER: None}
+    assert [row["id"] for row in database.uploads] == [upload_id]
+
+
+def test_avatars_from_before_the_uploads_table_can_be_removed(
+    client: TestClient,
+    upload_storage: UploadStorage,
+    game_storage: Storage,
+    database: Database,
+) -> None:
+    game_storage.files["avatars/1001.png"] = picture((10, 10))
+    response = client.delete(ADDRESS, headers=AUTHORIZATION)
+    assert response.status_code == 204
+    assert not game_storage.files
+
+
+@pytest.mark.parametrize("broken", ["uploads", "game"])
+def test_removing_an_avatar_can_be_tried_again(
+    client: TestClient,
+    upload_storage: UploadStorage,
+    game_storage: Storage,
+    database: Database,
+    broken: str,
+) -> None:
+    upload(client, picture((10, 10)))
+    if broken == "uploads":
+        upload_storage.refused_bucket = "public"
+    else:
+        game_storage.broken = True
+    assert client.delete(ADDRESS, headers=AUTHORIZATION).status_code == 503
+
+    upload_storage.refused_bucket = None
+    game_storage.broken = False
+    assert client.delete(ADDRESS, headers=AUTHORIZATION).status_code == 204
+    assert not game_storage.files
+    assert not [name for name in upload_storage.files if name.startswith("public/")]
+    assert database.avatar_upload_ids == {PLAYER: None}
+
+
+def test_only_our_services_can_change_avatars(
+    client: TestClient,
+    upload_storage: UploadStorage,
+    database: Database,
 ) -> None:
     response = upload(client, picture((10, 10)), api_key="wrong")
     assert response.status_code == 401

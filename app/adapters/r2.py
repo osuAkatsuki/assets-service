@@ -34,3 +34,19 @@ async def put(
         return False
 
     return True
+
+
+async def delete(bucket: str, key: str) -> bool:
+    """Returns whether the file is gone, which includes that it never existed."""
+    try:
+        await app.clients.r2_client.delete_object(Bucket=bucket, Key=key)
+    except (
+        botocore.exceptions.BotoCoreError,
+        botocore.exceptions.ClientError,
+        aiohttp.ClientError,
+        TimeoutError,
+    ) as exc:
+        logging.error("Failed to delete a file from R2", exc_info=exc)
+        return False
+
+    return True

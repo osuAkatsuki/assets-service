@@ -2,22 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import logging
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TypeVar
+
+from PIL import Image
 
 import settings
 from app import pictures
 from app.adapters import r2
-from app.repositories import uploads
 from app.repositories.uploads import Upload
 from app.repositories.uploads import UploadType
-
-# How big the squares are that players get, in pixels. Smaller pictures don't get bigger.
-SIZES = {
-    # For lists, and for pages about a single player
-    UploadType.AVATAR: (136, 256),
-}
 
 # An upload never changes. A new picture is a new upload, with another address.
 KEEP_FOREVER = "public, max-age=31536000, immutable"
@@ -27,6 +23,10 @@ MAX_USER_AGENT_LENGTH = 512
 
 # One at a time, so that opening pictures never takes more than one core, or the memory of several.
 _opening = asyncio.Lock()
+# How long an upload waits for the ones before it, in seconds
+MAX_WAIT = 10
+
+Resized = TypeVar("Resized")
 
 
 @dataclass(frozen=True)
@@ -36,22 +36,44 @@ class Uploader:
     user_agent: str
 
 
+class Busy(Exception):
+    pass
+
+
 class NotStored(Exception):
     pass
 
 
-async def store(upload_type: UploadType, content: bytes, uploader: Uploader) -> str:
-    """
-    Stores a picture in all its sizes, and returns the upload's id. Raises `pictures.RefusedPicture` if it can't be used,
-    and `NotStored` if something is broken.
-    """
-    async with _opening:
-        picture, resized = await asyncio.to_thread(
-            _read_and_resize,
+async def open_picture(
+    upload_type: UploadType,
+    content: bytes,
+    uploader: Uploader,
+    resize: Callable[[Image.Image], Resized],
+) -> tuple[Upload, Resized]:
+    """Raises `pictures.RefusedPicture` if it can't be used, and `Busy` if there are too many at the moment."""
+    try:
+        await asyncio.wait_for(_opening.acquire(), MAX_WAIT)
+    except TimeoutError as exc:
+        raise Busy from exc
+    try:
+        return await asyncio.to_thread(
+            _open_picture,
+            upload_type,
             content,
-            SIZES[upload_type],
+            uploader,
+            resize,
         )
+    finally:
+        _opening.release()
 
+
+def _open_picture(
+    upload_type: UploadType,
+    content: bytes,
+    uploader: Uploader,
+    resize: Callable[[Image.Image], Resized],
+) -> tuple[Upload, Resized]:
+    picture = pictures.read(content)
     upload = Upload(
         id=str(uuid.uuid4()),
         type=upload_type,
@@ -64,44 +86,51 @@ async def store(upload_type: UploadType, content: bytes, uploader: Uploader) -> 
         original_width=picture.width,
         original_height=picture.height,
     )
+    return upload, resize(picture.image)
+
+
+async def store_files(
+    upload: Upload,
+    original: bytes,
+    webp_by_size: dict[int, bytes],
+) -> None:
+    """
+    Raises `NotStored` if something is broken. Record the upload afterwards, so that every upload in the table has its
+    files.
+    """
     stored = await asyncio.gather(
         r2.put(
             settings.R2_ORIGINALS_BUCKET_NAME,
             upload.id,
-            content,
-            f"image/{picture.format}",
+            original,
+            f"image/{upload.original_format}",
             KEEP_NOWHERE,
         ),
         *(
             r2.put(
                 settings.R2_BUCKET_NAME,
-                f"uploads/{upload.id}/{size}.webp",
+                _public_key(upload.id, size),
                 webp,
                 pictures.WEBP_CONTENT_TYPE,
                 KEEP_FOREVER,
             )
-            for size, webp in resized.items()
+            for size, webp in webp_by_size.items()
         ),
     )
     if not all(stored):
         raise NotStored
 
-    # Last, so that every upload in the table has its files. If this fails, nobody learns the address of the files.
-    await uploads.create(upload)
-    logging.info(
-        "Stored an upload",
-        extra={
-            "upload_id": upload.id,
-            "upload_type": upload.type.value,
-            "user_id": uploader.user_id,
-        },
+
+async def delete_public_files(upload_id: str, sizes: tuple[int, ...]) -> bool:
+    """Returns whether they're gone. The original stays, for reports of abuse."""
+    deleted = await asyncio.gather(
+        *(
+            r2.delete(settings.R2_BUCKET_NAME, _public_key(upload_id, size))
+            for size in sizes
+        ),
     )
-    return upload.id
+    return all(deleted)
 
 
-def _read_and_resize(
-    content: bytes,
-    sizes: tuple[int, ...],
-) -> tuple[pictures.Picture, dict[int, bytes]]:
-    picture = pictures.read(content)
-    return picture, {size: pictures.square_webp(picture.image, size) for size in sizes}
+def _public_key(upload_id: str, size: int) -> str:
+    return f"uploads/{upload_id}/{size}.webp"
