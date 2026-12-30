@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
+from datetime import UTC
 from unittest import mock
 
 import pytest
@@ -15,6 +17,7 @@ from tests.test_pictures import opened
 from tests.test_pictures import picture
 
 ADDRESS = "/public/api/v1/avatars/136/1000"
+LONG_AGO = datetime(2023, 1, 1, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -81,7 +84,7 @@ def test_a_thumbnail_is_made_once_if_many_ask_at_the_same_time(
 ) -> None:
     async def ask() -> None:
         cache = ThumbnailCache(max_bytes=1024 * 1024)
-        original = Download(picture((256, 256)), "image/png", '"1"')
+        original = Download(picture((256, 256)), "image/png", '"1"', LONG_AGO)
         key = Key("avatars", "1000.png", 136)
         made = await asyncio.gather(*(cache.make(key, original) for _ in range(20)))
         assert len({thumbnail.content for thumbnail in made}) == 1
@@ -98,7 +101,7 @@ def test_the_ones_nobody_asks_for_go_first(shrink: mock.Mock) -> None:
         keys = [Key("avatars", f"{player}.png", 136) for player in range(4)]
 
         async def make(key: Key, size: int, etag: str) -> None:
-            await cache.make(key, Download(b"x" * size, "image/png", etag))
+            await cache.make(key, Download(b"x" * size, "image/png", etag, LONG_AGO))
 
         for key in keys[:3]:
             await make(key, 10, '"1"')

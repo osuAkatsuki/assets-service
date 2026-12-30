@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 from enum import Enum
 from typing import Any
 
@@ -18,6 +19,7 @@ class Download:
     body: bytes
     content_type: str
     etag: str
+    last_modified: datetime
 
 
 class NoDownload(Enum):
@@ -61,6 +63,7 @@ async def download(
         body=body,
         content_type=response["ContentType"],
         etag=response["ETag"],
+        last_modified=response["LastModified"],
     )
 
 
