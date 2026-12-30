@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from PIL import ImageSequence
 
+from app import pictures
 from tests.conftest import Cloudflare
 from tests.conftest import Database
 from tests.conftest import Storage
@@ -214,7 +215,7 @@ def test_what_is_not_animated_stays_a_picture(
     "content",
     [
         gif((1, 1), 2001),
-        gif((2000, 2000), 51),
+        gif((2000, 2000), 31),
         # Its first frame is fine, and the others would take gigabytes.
         gif_with_a_later_frame_of((8000, 8000)),
         # Small enough for Pillow, but a file can have a thousand of them.
@@ -231,6 +232,31 @@ def test_huge_animations_are_refused(
     response = upload(client, PROFILE_BACKGROUND, content)
     assert (response.status_code, response.json()) == (422, {"code": "too_big"})
     assert (upload_storage.files, database.profile_backgrounds) == ({}, {})
+
+
+def test_animations_that_get_too_heavy_are_refused(
+    client: TestClient,
+    upload_storage: UploadStorage,
+    database: Database,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(pictures, "MAX_ANIMATION_BYTES", 100)
+    response = upload(client, PROFILE_BACKGROUND, gif((40, 20), 5))
+    assert (response.status_code, response.json()) == (422, {"code": "too_big"})
+    assert upload_storage.files == {}
+
+
+def test_gifs_that_were_cut_off_never_break_the_service(
+    client: TestClient,
+    upload_storage: UploadStorage,
+    database: Database,
+) -> None:
+    whole = gif((40, 20), 3)
+    statuses = {
+        upload(client, PROFILE_BACKGROUND, whole[:length]).status_code
+        for length in range(1, len(whole))
+    }
+    assert statuses <= {200, 422}
 
 
 @pytest.mark.parametrize("address", [PROFILE_BACKGROUND, ICON, CLAN_BACKGROUND])

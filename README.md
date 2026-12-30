@@ -31,7 +31,7 @@ of those that were there before.
 
 | Form field | |
 |---|---|
-| `file` | A PNG, JPEG, GIF or WebP of at most 10 MB, 4096 pixels on each side and 12 megapixels. Only profile backgrounds stay animated, with at most 2000 frames and 200 megapixels altogether. Everywhere else, the first frame is used. |
+| `file` | A PNG, JPEG, GIF or WebP of at most 10 MB, 4096 pixels on each side and 12 megapixels. Only profile backgrounds stay animated, with at most 2000 frames, 120 megapixels altogether, and 10 MB as a WebP. Everywhere else, the first frame is used. |
 | `ip_address`, `user_agent` | What the player sent it with. They're kept for reports of abuse. |
 | `uploaded_by_user_id` | Only for clans |
 

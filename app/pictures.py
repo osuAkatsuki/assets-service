@@ -20,8 +20,10 @@ MAX_BYTES = 10 * 1024 * 1024
 MAX_SIDE = 4096
 MAX_PIXELS = 12_000_000
 # Of all frames together. Every frame is as big as the picture.
-MAX_ANIMATION_PIXELS = 200_000_000
+MAX_ANIMATION_PIXELS = 120_000_000
 MAX_ANIMATION_FRAMES = 2000
+# Everybody who opens the page downloads it. Noise can get twenty times bigger than the GIF was.
+MAX_ANIMATION_BYTES = 10 * 1024 * 1024
 # Far above what programs write, which is about 10. Each scan goes over the whole picture.
 MAX_JPEG_SCANS = 64
 JPEG_SCAN_MARKER = b"\xff\xda"
@@ -224,11 +226,14 @@ def animated_webp(content: bytes) -> bytes | None:
                 quality=75,
                 method=2,
             )
-            return webp.getvalue()
     except Image.DecompressionBombError as exc:
         raise RefusedPicture(Refusal.TOO_BIG) from exc
-    except UNREADABLE as exc:
+    # Pillow raises the other two for some broken frames after the first.
+    except (*UNREADABLE, IndexError, RuntimeError) as exc:
         raise RefusedPicture(Refusal.NOT_A_PICTURE) from exc
+    if webp.tell() > MAX_ANIMATION_BYTES:
+        raise RefusedPicture(Refusal.TOO_BIG)
+    return webp.getvalue()
 
 
 def _shown_for(duration: int) -> int:
