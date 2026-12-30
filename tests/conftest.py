@@ -152,6 +152,18 @@ class Database:
     async def fetch_val(self, query: str, values: dict[str, object]) -> object:
         return self.avatar_upload_ids.get(values["user_id"])
 
+    async def fetch_all(
+        self,
+        query: str,
+        values: dict[str, object],
+    ) -> list[dict[str, object]]:
+        return [
+            upload
+            for upload in self.uploads
+            if upload["uploaded_by_user_id"] == values["user_id"]
+            and upload["type"] == values["type"]
+        ]
+
     async def execute(self, query: str, values: dict[str, object]) -> int:
         if "INSERT INTO uploads" in query:
             self.uploads.append(values)

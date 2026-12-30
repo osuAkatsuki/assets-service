@@ -80,9 +80,11 @@ def _resize(image: Image.Image) -> ResizedAvatar:
 
 
 async def remove(user_id: int, authorization: AbstractAuthorization) -> None | Error:
-    upload_id = await users.fetch_avatar_upload_id(user_id)
-    # The player keeps the upload until its files are gone. Otherwise nobody could find them to try again.
-    if upload_id is not None and not await delete_public_files(upload_id, SIZES):
+    """Also takes down the avatars that the player had before, whose addresses somebody may still have."""
+    async with app.clients.database.transaction():
+        current_upload_id = await users.fetch_avatar_upload_id(user_id)
+        upload_ids = await uploads.fetch_ids_of_user(user_id, UploadType.AVATAR)
+    if not await delete_public_files(upload_ids, SIZES):
         return Error("Service Unavailable", ErrorCode.SERVICE_UNAVAILABLE)
     error = await delete_image(
         image_type=ImageType.USER_AVATAR,
@@ -91,6 +93,6 @@ async def remove(user_id: int, authorization: AbstractAuthorization) -> None | E
     )
     if error is not None:
         return error
-    if upload_id is not None:
-        await users.clear_avatar_upload_id(user_id, upload_id)
+    if current_upload_id is not None:
+        await users.clear_avatar_upload_id(user_id, current_upload_id)
     return None

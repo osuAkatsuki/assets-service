@@ -33,8 +33,8 @@ Only our own services can do this, with the `X-Api-Key` header. They check that 
 | 503 | `busy`, `service_unavailable` | It's worth trying again. |
 | 404 | `user_not_found` | |
 
-`DELETE /api/v1/users/<id>/avatar` removes the player's avatar. Only the original stays. If it answers with an error, it
-can be sent again.
+`DELETE /api/v1/users/<id>/avatar` removes the player's avatar, and the files of those they had before. Only the originals
+stay. If it answers with an error, it can be sent again.
 
 ## Uploads
 

@@ -393,19 +393,31 @@ def test_uploads_do_not_wait_forever_for_others(
     assert (response.status_code, response.json()) == (503, {"code": "busy"})
 
 
-def test_a_removed_avatar_is_gone_except_for_its_original(
+def test_removing_an_avatar_takes_down_every_one_the_player_had(
     client: TestClient,
     upload_storage: UploadStorage,
     game_storage: Storage,
     database: Database,
 ) -> None:
-    upload_id = upload(client, picture((10, 10))).json()["upload_id"]
-    response = client.delete(ADDRESS, headers=AUTHORIZATION)
-    assert response.status_code == 204
-    assert upload_storage.files.keys() == {f"originals/{upload_id}"}
-    assert not game_storage.files
-    assert database.avatar_upload_ids == {PLAYER: None}
-    assert [row["id"] for row in database.uploads] == [upload_id]
+    database.avatar_upload_ids[1002] = None
+    others_id = upload(
+        client,
+        picture((10, 10)),
+        "/api/v1/users/1002/avatar",
+    ).json()["upload_id"]
+    ids = [upload(client, picture((10, 10))).json()["upload_id"] for _ in range(2)]
+
+    assert client.delete(ADDRESS, headers=AUTHORIZATION).status_code == 204
+    assert {name for name in upload_storage.files if name.startswith("public/")} == {
+        f"public/uploads/{others_id}/136.webp",
+        f"public/uploads/{others_id}/256.webp",
+    }
+    assert game_storage.files.keys() == {"avatars/1002.png"}
+    assert database.avatar_upload_ids == {PLAYER: None, 1002: others_id}
+
+    # For reports of abuse
+    assert all(f"originals/{id_}" in upload_storage.files for id_ in ids)
+    assert [row["id"] for row in database.uploads] == [others_id, *ids]
 
 
 def test_avatars_from_before_the_uploads_table_can_be_removed(
