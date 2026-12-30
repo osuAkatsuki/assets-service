@@ -57,53 +57,17 @@ AVATAR_SIZES = {
 }
 
 
-PATH = "/public/api/v1/avatars/"
-USER_ID = re.compile(r"[1-9][0-9]{0,9}")
-
-
-# Cloudflare keeps another copy for each value of these, and a change wouldn't clear those.
-# https://developers.cloudflare.com/cache/how-to/cache-keys/
-HEADERS_WITH_OWN_COPIES = {
-    "forwarded",
-    "origin",
-    "x-forwarded-host",
-    "x-forwarded-scheme",
-    "x-host",
-    "x-original-url",
-    "x-rewrite-url",
-}
-
-
-def _tell_cloudflare(request: Request, response: Response) -> Response:
-    """
-    Lets Cloudflare keep what the game asks for until the avatar changes, or for a year. It keeps nothing else, because a
-    change only clears that address. Browsers don't get to see these headers.
-    """
-    path = request.url.path.removeprefix(PATH)
-    if (
-        response.status_code in (200, 304)
-        and USER_ID.fullmatch(path)
-        and HEADERS_WITH_OWN_COPIES.isdisjoint(request.headers.keys())
-    ):
-        response.headers["Cloudflare-CDN-Cache-Control"] = "public, max-age=31536000"
-        response.headers["Cache-Tag"] = app.usecases.avatars.cache_tag(int(path))
-    else:
-        response.headers["Cloudflare-CDN-Cache-Control"] = "no-store"
-    return response
-
-
-@router.get(PATH + "{max_side:int}/{user_id:int}")
+@router.get("/public/api/v1/avatars/{max_side:int}/{user_id:int}")
 async def get_small_avatar(
-    request: Request,
     max_side: int,
     user_id: int,
     if_none_match: str | None = Header(None),
 ):
     cache_control = AVATAR_SIZES.get(max_side)
     if cache_control is None:
-        return _tell_cloudflare(request, Response(status_code=404))
+        return Response(status_code=404)
 
-    response = await thumbnail_response(
+    return await thumbnail_response(
         directory=ImageType.USER_AVATAR.get_s3_folder(),
         file_name=f"{user_id}.png",
         default_file_name=settings.DEFAULT_AVATAR_FILENAME,
@@ -111,29 +75,35 @@ async def get_small_avatar(
         max_side=max_side,
         cache_control=cache_control,
     )
-    return _tell_cloudflare(request, response)
 
 
-@router.get(PATH + "{file_path:path}")
+@router.get("/public/api/v1/avatars/{file_path:path}")
 async def get_avatar(
     request: Request,
     file_path: str,
     if_none_match: str | None = Header(None),
 ):
     if ".." in file_path or "/" in file_path:
-        return _tell_cloudflare(request, Response(status_code=404))
+        return Response(status_code=404)
 
-    if not file_path.endswith(".png"):
-        file_path += ".png"
-
+    file_name = file_path if file_path.endswith(".png") else f"{file_path}.png"
     response = await picture_response(
         directory=ImageType.USER_AVATAR.get_s3_folder(),
-        file_name=file_path,
+        file_name=file_name,
         # Most players never choose an avatar, so there's one for all of them.
         default_file_name=settings.DEFAULT_AVATAR_FILENAME,
         known_etag=if_none_match,
     )
-    return _tell_cloudflare(request, response)
+    if (
+        response.status_code in (200, 304)
+        and re.fullmatch(r"[0-9]+", file_path)
+        # Cloudflare keeps a copy for each website that asks from a script, and a change wouldn't clear those.
+        and "origin" not in request.headers
+    ):
+        # The game asks for the same avatars again and again. Changing or removing one clears it from Cloudflare.
+        response.headers["Cloudflare-CDN-Cache-Control"] = "public, max-age=31536000"
+        response.headers["Cache-Tag"] = f"avatar-{file_path}"
+    return response
 
 
 def _without_scope(ip_address: IPvAnyAddress) -> IPvAnyAddress:

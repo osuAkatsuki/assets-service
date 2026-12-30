@@ -29,9 +29,6 @@ from app.usecases.uploads import Uploader
 SIZES = (136, 256)
 GAME_SIZE = 256
 
-# Where Cloudflare serves the avatars that are found by the player's id
-HOST = "a.akatsuki.gg"
-
 
 class UserNotFound(Exception):
     pass
@@ -79,7 +76,10 @@ async def change(content: bytes, uploader: Uploader) -> str:
         # Not by tag: one player who changes avatars all the time would soon use up what our plan allows for everybody.
         if not await cloudflare.clear_cache(
             "files",
-            [f"{scheme}://{HOST}/{uploader.user_id}" for scheme in ("https", "http")],
+            [
+                f"{scheme}://a.akatsuki.gg/{uploader.user_id}"
+                for scheme in ("https", "http")
+            ],
         ):
             raise NotStored
 
@@ -88,11 +88,6 @@ async def change(content: bytes, uploader: Uploader) -> str:
         extra={"upload_id": upload.id, "user_id": uploader.user_id},
     )
     return upload.id
-
-
-def cache_tag(user_id: int) -> str:
-    """Finds the avatar in Cloudflare's cache, however its address was written."""
-    return f"avatar-{user_id}"
 
 
 def lock_name(user_id: int) -> str:
@@ -126,7 +121,7 @@ async def remove(user_id: int, authorization: AbstractAuthorization) -> None | E
         if error is not None:
             return error
         if not (
-            await cloudflare.clear_cache("tags", [cache_tag(user_id)])
+            await cloudflare.clear_cache("tags", [f"avatar-{user_id}"])
             and await clear_public_files_from_cache(upload_ids)
         ):
             return Error("Service Unavailable", ErrorCode.SERVICE_UNAVAILABLE)

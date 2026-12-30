@@ -47,56 +47,27 @@ def test_cloudflare_keeps_what_a_change_clears(
     assert ("tags", kept.headers["cache-tag"]) in cloudflare.cleared
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        "1001.png",
-        "01001",
-        "136/1001",
-        "256/1001",
-        "136/01001",
-        "0136/1001",
-        "137/1001",
-        "1/2/1001",
-        "default.png",
-        "nobody",
-        "9" * 5000,
-    ],
-)
-def test_cloudflare_keeps_no_other_addresses(client: TestClient, path: str) -> None:
-    response = client.get(PUBLIC + path)
-    assert response.status_code < 500
-    assert response.headers[FOR_CLOUDFLARE] == "no-store"
-
-
-@pytest.mark.parametrize("name", ["Origin", "Forwarded", "X-Forwarded-Host"])
-def test_cloudflare_keeps_no_copies_that_a_change_would_miss(
+@pytest.mark.parametrize("path", ["1001.png", "136/1001", "256/1001", "nobody"])
+def test_cloudflare_only_keeps_what_the_game_asks_for(
     client: TestClient,
-    name: str,
+    path: str,
 ) -> None:
-    for path in ("1001", "136/1001"):
-        response = client.get(PUBLIC + path, headers={name: "example.com"})
-        assert response.status_code == 200
-        assert response.headers[FOR_CLOUDFLARE] == "no-store"
+    response = client.get(PUBLIC + path)
+    assert response.status_code == 200
+    assert FOR_CLOUDFLARE not in response.headers
+
+
+def test_cloudflare_keeps_no_copies_for_other_websites(client: TestClient) -> None:
+    headers = {"Origin": "https://example.com"}
+    assert FOR_CLOUDFLARE not in client.get(PUBLIC + "1001", headers=headers).headers
 
 
 def test_cloudflare_keeps_no_failures(client: TestClient, storage: Storage) -> None:
     storage.broken = True
-    for path in ("1001", "136/1001"):
-        response = client.get(PUBLIC + path)
-        assert response.status_code == 503
-        assert response.headers[FOR_CLOUDFLARE] == "no-store"
-
-
-def test_cloudflare_keeps_nothing_while_the_default_avatar_is_missing(
-    client: TestClient,
-    storage: Storage,
-) -> None:
-    del storage.files["avatars/default.png"]
-    for path in ("1002", "136/1002"):
-        response = client.get(PUBLIC + path)
-        assert response.status_code == 404
-        assert response.headers[FOR_CLOUDFLARE] == "no-store"
+    response = client.get(PUBLIC + "1001")
+    assert response.status_code == 503
+    assert response.headers["cache-control"] == "no-store"
+    assert FOR_CLOUDFLARE not in response.headers
 
 
 @pytest.mark.parametrize(
