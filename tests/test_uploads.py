@@ -111,6 +111,29 @@ def test_public_sizes_are_upright_and_do_not_tell_where_a_photo_was_taken(
         assert not resized.getexif()
 
 
+def photo_with_a_second_picture() -> bytes:
+    content = io.BytesIO()
+    Image.new("RGB", (20, 10), "red").save(
+        content,
+        "MPO",
+        save_all=True,
+        append_images=[Image.new("RGB", (20, 10), "blue")],
+    )
+    return content.getvalue()
+
+
+def test_photos_with_several_pictures_are_jpegs(
+    client: TestClient,
+    public_storage: PublicStorage,
+    database: mock.Mock,
+) -> None:
+    assert upload(client, photo_with_a_second_picture()).status_code == 201
+    row = database.execute.await_args.kwargs["values"]
+    assert row["original_format"] == "jpeg"
+    original = public_storage.files[f"originals/{row['original_name']}"]
+    assert original["ContentType"] == "image/jpeg"
+
+
 @pytest.mark.parametrize(
     ("content", "code"),
     [
@@ -125,8 +148,22 @@ def test_public_sizes_are_upright_and_do_not_tell_where_a_photo_was_taken(
             + pictures.JPEG_SCAN_MARKER * pictures.MAX_JPEG_SCANS,
             "too_big",
         ),
+        (
+            photo_with_a_second_picture()
+            + pictures.JPEG_SCAN_MARKER * pictures.MAX_JPEG_SCANS,
+            "too_big",
+        ),
     ],
-    ids=["svg", "empty", "cut off", "too wide", "too many pixels", "file", "scans"],
+    ids=[
+        "svg",
+        "empty",
+        "cut off",
+        "too wide",
+        "too many pixels",
+        "file",
+        "scans",
+        "scans of several pictures",
+    ],
 )
 def test_files_that_cannot_be_used_are_refused(
     client: TestClient,

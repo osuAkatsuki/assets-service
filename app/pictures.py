@@ -49,21 +49,24 @@ def read(content: bytes) -> Picture:
         raise RefusedPicture(Refusal.TOO_BIG)
     try:
         with Image.open(io.BytesIO(content), formats=FORMATS) as original:
+            # Some cameras put several pictures into a JPEG, which Pillow calls MPO. Any program can open it as a JPEG.
+            format = "JPEG" if original.format == "MPO" else original.format
+            if format not in FORMATS:
+                raise RefusedPicture(Refusal.NOT_A_PICTURE)
             # Only the size was read until here.
             if (
                 max(original.size) > MAX_SIDE
                 or original.width * original.height > MAX_PIXELS
                 or (
-                    original.format == "JPEG"
+                    format == "JPEG"
                     and content.count(JPEG_SCAN_MARKER) > MAX_JPEG_SCANS
                 )
             ):
                 raise RefusedPicture(Refusal.TOO_BIG)
-            assert original.format is not None
             return Picture(
                 image=upright(original),
                 icc_profile=original.info.get("icc_profile"),
-                format=original.format.lower(),
+                format=format.lower(),
                 width=original.width,
                 height=original.height,
             )
