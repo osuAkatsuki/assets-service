@@ -15,7 +15,7 @@ from PIL import ImageCms
 
 from app import pictures
 from app.api.authorization import AdminAuthorization
-from app.repositories import locks
+from app.repositories.locks import AlreadyLocked
 from app.usecases import avatars
 from app.usecases import uploads
 from app.usecases.uploads import Uploader
@@ -486,26 +486,8 @@ def test_removing_an_avatar_can_be_tried_again(
     assert database.avatar_upload_ids == {PLAYER: None}
 
 
-def test_changes_do_not_wait_forever_for_others_of_the_same_player(
-    client: TestClient,
-    upload_storage: UploadStorage,
-    game_storage: Storage,
-    database: Database,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    database.locked.add("assets-service.avatar.1001")
-    monkeypatch.setattr(locks, "MAX_WAIT", 0.01)
-    response = upload(client, picture((10, 10)))
-    assert (response.status_code, response.json()) == (503, {"code": "busy"})
-    assert client.delete(ADDRESS, headers=AUTHORIZATION).status_code == 503
-    assert database.avatar_upload_ids == {PLAYER: None}
-
-    database.locked.clear()
-    assert upload(client, picture((10, 10))).status_code == 200
-
-
 @pytest.mark.parametrize("first", ["change", "remove"])
-def test_a_change_and_a_removal_at_once_leave_all_of_an_avatar_or_nothing(
+def test_an_avatar_that_is_being_changed_cannot_be_changed_by_others(
     upload_storage: UploadStorage,
     game_storage: Storage,
     database: Database,
@@ -518,33 +500,49 @@ def test_a_change_and_a_removal_at_once_leave_all_of_an_avatar_or_nothing(
     def remove() -> Awaitable[object]:
         return avatars.remove(PLAYER, AdminAuthorization())
 
+    slow = change if first == "change" else remove
+    operation = "put_object" if first == "change" else "delete_object"
+
     async def both_at_once() -> None:
         await change()
-        reached = asyncio.Event()
-        operation = "put_object" if first == "change" else "delete_object"
+        reached, may_finish = asyncio.Event(), asyncio.Event()
         finish = getattr(game_storage, operation)
 
         async def slowly(**file: object) -> None:
             reached.set()
-            await asyncio.sleep(0.1)
+            await may_finish.wait()
             await finish(**file)
 
         monkeypatch.setattr(game_storage, operation, slowly)
-        slow, other = (change, remove) if first == "change" else (remove, change)
         slow_one = asyncio.ensure_future(slow())
         await reached.wait()
-        await other()
+        for other in (change, remove):
+            with pytest.raises(AlreadyLocked):
+                await other()
+        may_finish.set()
         await slow_one
 
     asyncio.run(both_at_once())
-    public = [name for name in upload_storage.files if name.startswith("public/")]
     shown = database.avatar_upload_ids[PLAYER]
-    # The one that came second wins.
     if first == "change":
-        assert (shown, public, game_storage.files) == (None, [], {})
-    else:
-        assert public and all(f"/{shown}/" in name for name in public)
+        assert f"public/uploads/{shown}/256.webp" in upload_storage.files
         assert game_storage.files.keys() == {"avatars/1001.png"}
+    else:
+        assert shown is None
+        assert not game_storage.files
+
+
+def test_players_are_asked_to_try_again_while_their_avatar_changes(
+    client: TestClient,
+    upload_storage: UploadStorage,
+    database: Database,
+) -> None:
+    database.locked.add("assets-service.avatar.1001")
+    response = upload(client, picture((10, 10)))
+    assert (response.status_code, response.json()) == (503, {"code": "busy"})
+    assert client.delete(ADDRESS, headers=AUTHORIZATION).status_code == 503
+    assert database.avatar_upload_ids == {PLAYER: None}
+    assert not upload_storage.files
 
 
 def test_only_our_services_can_change_avatars(

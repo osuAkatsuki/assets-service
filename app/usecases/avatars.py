@@ -42,7 +42,7 @@ class ResizedAvatar:
 async def change(content: bytes, uploader: Uploader) -> str:
     """
     Makes a picture the player's avatar, and returns the upload's id. Raises `pictures.RefusedPicture` if it can't be
-    used, `Busy`, `LockNotAvailable` and `NotStored` if it's worth trying again, and `UserNotFound`.
+    used, `Busy`, `AlreadyLocked` and `NotStored` if it's worth trying again, and `UserNotFound`.
     """
     upload, resized = await open_picture(
         UploadType.AVATAR,
@@ -50,8 +50,8 @@ async def change(content: bytes, uploader: Uploader) -> str:
         uploader,
         _resize,
     )
-    await store_files(upload, content, resized.webp_by_size)
     async with only_one(_lock_name(uploader.user_id)):
+        await store_files(upload, content, resized.webp_by_size)
         async with app.clients.database.transaction():
             await uploads.create(upload)
             if not await users.set_avatar_upload_id(uploader.user_id, upload.id):
@@ -91,7 +91,7 @@ def _resize(image: Image.Image) -> ResizedAvatar:
 async def remove(user_id: int, authorization: AbstractAuthorization) -> None | Error:
     """
     Also takes down the avatars that the player had before, whose addresses somebody may still have. Raises
-    `LockNotAvailable` if it's worth trying again.
+    `AlreadyLocked` if it's worth trying again.
     """
     async with only_one(_lock_name(user_id)):
         upload_ids = await uploads.fetch_ids_of_user(user_id, UploadType.AVATAR)
