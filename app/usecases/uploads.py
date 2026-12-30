@@ -103,7 +103,4 @@ def _read_and_resize(
     sizes: tuple[int, ...],
 ) -> tuple[pictures.Picture, dict[int, bytes]]:
     picture = pictures.read(content)
-    return picture, {
-        size: pictures.webp_within(picture.image, size, picture.icc_profile)
-        for size in sizes
-    }
+    return picture, {size: pictures.webp_within(picture.image, size) for size in sizes}

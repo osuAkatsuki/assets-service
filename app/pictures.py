@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import io
+import struct
 from dataclasses import dataclass
 from enum import Enum
 
+from PIL import ExifTags
 from PIL import Image
-from PIL import ImageOps
+from PIL import ImageCms
 
 # Players upload the pictures, so Pillow's decoders for rarer formats stay out of reach.
 FORMATS = ("PNG", "JPEG", "GIF", "WEBP")
@@ -19,6 +21,30 @@ MAX_PIXELS = 12_000_000
 # Far above what programs write, which is about 10. Each scan goes over the whole picture.
 MAX_JPEG_SCANS = 64
 JPEG_SCAN_MARKER = b"\xff\xda"
+
+# What Pillow raises for broken files
+UNREADABLE = (
+    OSError,
+    ValueError,
+    SyntaxError,
+    TypeError,
+    AttributeError,
+    AssertionError,
+    struct.error,
+)
+
+SRGB = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB"))
+
+# How to turn a photo upright, by how the camera was held
+TURNS = {
+    2: Image.Transpose.FLIP_LEFT_RIGHT,
+    3: Image.Transpose.ROTATE_180,
+    4: Image.Transpose.FLIP_TOP_BOTTOM,
+    5: Image.Transpose.TRANSPOSE,
+    6: Image.Transpose.ROTATE_270,
+    7: Image.Transpose.TRANSVERSE,
+    8: Image.Transpose.ROTATE_90,
+}
 
 
 class Refusal(str, Enum):
@@ -34,9 +60,8 @@ class RefusedPicture(Exception):
 
 @dataclass(frozen=True)
 class Picture:
-    # The right way up. Of an animation, the first frame.
+    # The right way up, in sRGB, and without anything else that was in the file. Of an animation, the first frame.
     image: Image.Image
-    icc_profile: bytes | None
     # As they are in the file
     format: str
     width: int
@@ -64,29 +89,76 @@ def read(content: bytes) -> Picture:
             ):
                 raise RefusedPicture(Refusal.TOO_BIG)
             return Picture(
-                image=upright(original),
-                icc_profile=original.info.get("icc_profile"),
+                image=_only_pixels(original),
                 format=format.lower(),
                 width=original.width,
                 height=original.height,
             )
     except Image.DecompressionBombError as exc:
         raise RefusedPicture(Refusal.TOO_BIG) from exc
-    except (OSError, ValueError, SyntaxError) as exc:
+    except UNREADABLE as exc:
         raise RefusedPicture(Refusal.NOT_A_PICTURE) from exc
 
 
-def upright(original: Image.Image) -> Image.Image:
-    # Cameras store how they were held, which a WebP without that information would lose.
-    turned = ImageOps.exif_transpose(original)
-    return turned.convert("RGBA" if turned.has_transparency_data else "RGB")
+def _only_pixels(original: Image.Image) -> Image.Image:
+    pixels = _in_srgb(original)
+    turn = TURNS.get(_orientation(original))
+    if turn is not None:
+        pixels = pixels.transpose(turn)
+    # Pillow writes what's left in here into new files.
+    pixels.info = {}
+    return pixels
 
 
-def webp_within(
-    image: Image.Image,
-    max_side: int,
-    icc_profile: bytes | None,
-) -> bytes:
+def _orientation(original: Image.Image) -> object:
+    try:
+        return original.getexif().get(ExifTags.Base.Orientation)
+    except UNREADABLE:
+        # The pixels can still be fine.
+        return None
+
+
+def _in_srgb(original: Image.Image) -> Image.Image:
+    alpha = (
+        original.convert("RGBA").getchannel("A")
+        if original.has_transparency_data
+        else None
+    )
+    if original.mode.startswith("I"):
+        # 16 bits of gray, which Pillow would cut off at 255
+        colours = original.point(lambda value: value / 256).convert("L")
+    elif original.mode == "LA":
+        colours = original.convert("L")
+    elif original.mode in ("L", "CMYK"):
+        colours = original
+    else:
+        colours = original.convert("RGB")
+
+    pixels = _with_profile_applied(colours, original.info.get("icc_profile"))
+    if alpha is not None:
+        pixels.putalpha(alpha)
+    return pixels
+
+
+def _with_profile_applied(colours: Image.Image, profile: bytes | None) -> Image.Image:
+    if profile:
+        try:
+            converted = ImageCms.profileToProfile(
+                colours,
+                ImageCms.ImageCmsProfile(io.BytesIO(profile)),
+                SRGB,
+                outputMode="RGB",
+            )
+        except (ImageCms.PyCMSError, *UNREADABLE):
+            # Players can put anything in there. Without it, the colours are only a bit off.
+            pass
+        else:
+            assert converted is not None
+            return converted
+    return colours.convert("RGB")
+
+
+def webp_within(image: Image.Image, max_side: int) -> bytes:
     """Returns a WebP that fits into a square, with the same proportions. It never gets bigger."""
     scale = max_side / max(image.size)
     small = (
@@ -99,5 +171,5 @@ def webp_within(
         )
     )
     content = io.BytesIO()
-    small.save(content, "WEBP", quality=80, icc_profile=icc_profile)
+    small.save(content, "WEBP", quality=80)
     return content.getvalue()
