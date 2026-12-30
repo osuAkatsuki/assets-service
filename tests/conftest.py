@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import os
 from collections.abc import AsyncIterator
+from typing import Any
 from unittest import mock
 
 import botocore.exceptions
@@ -120,10 +121,18 @@ class UploadStorage:
             raise _refusal(botocore.exceptions.ClientError, 500)
         self.files[f"{Bucket}/{Key}"] = file
 
-    async def delete_object(self, *, Bucket: str, Key: str) -> None:
+    async def delete_objects(
+        self,
+        *,
+        Bucket: str,
+        Delete: dict[str, Any],
+    ) -> dict[str, object]:
+        assert len(Delete["Objects"]) <= 1000
         if Bucket == self.refused_bucket:
-            raise _refusal(botocore.exceptions.ClientError, 500)
-        self.files.pop(f"{Bucket}/{Key}", None)
+            return {"Errors": Delete["Objects"]}
+        for file in Delete["Objects"]:
+            self.files.pop(f"{Bucket}/{file['Key']}", None)
+        return {}
 
 
 @pytest.fixture

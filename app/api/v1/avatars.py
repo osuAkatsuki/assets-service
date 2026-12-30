@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from fastapi import Depends
 from fastapi import Form
 from fastapi import Header
+from fastapi import Path
 from fastapi import Response
 from fastapi import UploadFile
 from fastapi.responses import JSONResponse
@@ -27,6 +28,8 @@ from app.usecases.uploads import NotStored
 from app.usecases.uploads import Uploader
 
 router = APIRouter()
+
+MAX_INT = 2**31 - 1
 
 
 def _get_status_code_for_error(error_code: ErrorCode) -> int:
@@ -99,7 +102,7 @@ def _without_scope(ip_address: IPvAnyAddress) -> IPvAnyAddress:
 
 @router.put("/api/v1/users/{user_id}/avatar", dependencies=[Depends(authorize_admin)])
 async def change_avatar(
-    user_id: int,
+    user_id: Annotated[int, Path(gt=0, le=MAX_INT)],
     ip_address: Annotated[IPvAnyAddress, AfterValidator(_without_scope), Form()],
     file: UploadFile,
     # Not every program tells it.

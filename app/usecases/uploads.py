@@ -123,14 +123,10 @@ async def store_files(
 
 async def delete_public_files(upload_ids: list[str], sizes: tuple[int, ...]) -> bool:
     """Returns whether they're gone. The originals stay, for reports of abuse."""
-    deleted = await asyncio.gather(
-        *(
-            r2.delete(settings.R2_BUCKET_NAME, _public_key(upload_id, size))
-            for upload_id in upload_ids
-            for size in sizes
-        ),
+    return await r2.delete(
+        settings.R2_BUCKET_NAME,
+        [_public_key(upload_id, size) for upload_id in upload_ids for size in sizes],
     )
-    return all(deleted)
 
 
 def _public_key(upload_id: str, size: int) -> str:

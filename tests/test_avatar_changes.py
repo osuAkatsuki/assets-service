@@ -258,6 +258,18 @@ def test_missing_user_agents_are_fine(
     assert database.uploads[0]["user_agent"] == ""
 
 
+@pytest.mark.parametrize("player", [2**31, 0, -1])
+def test_ids_that_no_player_can_have_are_refused_first(
+    client: TestClient,
+    upload_storage: UploadStorage,
+    database: Database,
+    player: int,
+) -> None:
+    response = upload(client, picture((10, 10)), f"/api/v1/users/{player}/avatar")
+    assert response.status_code == 422
+    assert not upload_storage.files
+
+
 @pytest.mark.parametrize("ip_address", ["fe80::1%" + "a" * 60, "localhost"])
 def test_addresses_that_the_table_cannot_have_are_refused_first(
     client: TestClient,
@@ -422,6 +434,20 @@ def test_removing_an_avatar_takes_down_every_one_the_player_had(
     # For reports of abuse
     assert all(f"originals/{id_}" in upload_storage.files for id_ in ids)
     assert [row["id"] for row in database.uploads] == [others_id, *ids]
+
+
+def test_players_with_many_avatars_can_lose_them_all(
+    client: TestClient,
+    upload_storage: UploadStorage,
+    database: Database,
+) -> None:
+    upload(client, picture((10, 10)))
+    (row,) = database.uploads
+    for number in range(600):
+        database.uploads.append({**row, "id": str(number)})
+        upload_storage.files[f"public/uploads/{number}/256.webp"] = {}
+    assert client.delete(ADDRESS, headers=AUTHORIZATION).status_code == 204
+    assert not [name for name in upload_storage.files if name.startswith("public/")]
 
 
 def test_avatars_from_before_the_uploads_table_can_be_removed(

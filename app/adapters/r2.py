@@ -7,6 +7,9 @@ import botocore.exceptions
 
 import app.clients
 
+# R2's limit
+MAX_KEYS_AT_ONCE = 1000
+
 
 async def put(
     bucket: str,
@@ -36,17 +39,33 @@ async def put(
     return True
 
 
-async def delete(bucket: str, key: str) -> bool:
-    """Returns whether the file is gone, which includes that it never existed."""
-    try:
-        await app.clients.r2_client.delete_object(Bucket=bucket, Key=key)
-    except (
-        botocore.exceptions.BotoCoreError,
-        botocore.exceptions.ClientError,
-        aiohttp.ClientError,
-        TimeoutError,
-    ) as exc:
-        logging.error("Failed to delete a file from R2", exc_info=exc)
-        return False
+async def delete(bucket: str, keys: list[str]) -> bool:
+    """Returns whether the files are gone, which includes that they never existed."""
+    for start in range(0, len(keys), MAX_KEYS_AT_ONCE):
+        try:
+            response = await app.clients.r2_client.delete_objects(
+                Bucket=bucket,
+                Delete={
+                    "Objects": [
+                        {"Key": key} for key in keys[start : start + MAX_KEYS_AT_ONCE]
+                    ],
+                    # Only answers with those that couldn't be deleted
+                    "Quiet": True,
+                },
+            )
+        except (
+            botocore.exceptions.BotoCoreError,
+            botocore.exceptions.ClientError,
+            aiohttp.ClientError,
+            TimeoutError,
+        ) as exc:
+            logging.error("Failed to delete files from R2", exc_info=exc)
+            return False
+        if response.get("Errors"):
+            logging.error(
+                "Failed to delete files from R2",
+                extra={"errors": response["Errors"]},
+            )
+            return False
 
     return True
