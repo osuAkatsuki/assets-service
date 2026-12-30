@@ -61,19 +61,36 @@ PATH = "/public/api/v1/avatars/"
 USER_ID = re.compile(r"(?:.*/)?([1-9][0-9]{0,9})")
 
 
-def _let_cloudflare_keep(request: Request, response: Response) -> Response:
-    """Until the avatar changes, or for a year. Browsers don't get to see these headers."""
+# Cloudflare keeps another copy for each value of these, and a change wouldn't clear those.
+# https://developers.cloudflare.com/cache/how-to/cache-keys/
+HEADERS_WITH_OWN_COPIES = {
+    "forwarded",
+    "origin",
+    "x-forwarded-host",
+    "x-forwarded-scheme",
+    "x-host",
+    "x-original-url",
+    "x-rewrite-url",
+}
+
+
+def _tell_cloudflare(request: Request, response: Response) -> Response:
+    """
+    Lets Cloudflare keep an avatar until it changes, or for a year, and nothing else. Browsers don't get to see these
+    headers.
+    """
     path = request.url.path.removeprefix(PATH)
     user_id = USER_ID.fullmatch(path)
     if (
         response.status_code in (200, 304)
         and user_id is not None
         and path in app.usecases.avatars.paths(int(user_id[1]))
-        # Cloudflare keeps a copy for each website that asks from a script, and a change wouldn't clear those.
-        and "origin" not in request.headers
+        and HEADERS_WITH_OWN_COPIES.isdisjoint(request.headers.keys())
     ):
         response.headers["Cloudflare-CDN-Cache-Control"] = "public, max-age=31536000"
         response.headers["Cache-Tag"] = app.usecases.avatars.cache_tag(int(user_id[1]))
+    else:
+        response.headers["Cloudflare-CDN-Cache-Control"] = "no-store"
     return response
 
 
@@ -86,7 +103,7 @@ async def get_small_avatar(
 ):
     cache_control = AVATAR_SIZES.get(max_side)
     if cache_control is None:
-        return Response(status_code=404)
+        return _tell_cloudflare(request, Response(status_code=404))
 
     response = await thumbnail_response(
         directory=ImageType.USER_AVATAR.get_s3_folder(),
@@ -96,7 +113,7 @@ async def get_small_avatar(
         max_side=max_side,
         cache_control=cache_control,
     )
-    return _let_cloudflare_keep(request, response)
+    return _tell_cloudflare(request, response)
 
 
 @router.get(PATH + "{file_path:path}")
@@ -106,7 +123,7 @@ async def get_avatar(
     if_none_match: str | None = Header(None),
 ):
     if ".." in file_path or "/" in file_path:
-        return Response(status_code=404)
+        return _tell_cloudflare(request, Response(status_code=404))
 
     if not file_path.endswith(".png"):
         file_path += ".png"
@@ -118,7 +135,7 @@ async def get_avatar(
         default_file_name=settings.DEFAULT_AVATAR_FILENAME,
         known_etag=if_none_match,
     )
-    return _let_cloudflare_keep(request, response)
+    return _tell_cloudflare(request, response)
 
 
 def _without_scope(ip_address: IPvAnyAddress) -> IPvAnyAddress:

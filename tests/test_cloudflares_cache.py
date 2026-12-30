@@ -54,23 +54,28 @@ def test_cloudflare_keeps_what_a_change_clears(
         "01001",
         "136/01001",
         "0136/1001",
+        "137/1001",
+        "1/2/1001",
         "default.png",
         "nobody",
         "9" * 5000,
     ],
 )
-def test_cloudflare_keeps_nothing_that_a_change_would_miss(
-    client: TestClient,
-    path: str,
-) -> None:
+def test_cloudflare_keeps_no_unusual_addresses(client: TestClient, path: str) -> None:
     response = client.get(PUBLIC + path)
     assert response.status_code < 500
-    assert FOR_CLOUDFLARE not in response.headers
+    assert response.headers[FOR_CLOUDFLARE] == "no-store"
 
 
-def test_cloudflare_keeps_no_copies_for_other_websites(client: TestClient) -> None:
-    headers = {"Origin": "https://example.com"}
-    assert FOR_CLOUDFLARE not in client.get(PUBLIC + "1001", headers=headers).headers
+@pytest.mark.parametrize("name", ["Origin", "Forwarded", "X-Forwarded-Host"])
+def test_cloudflare_keeps_no_copies_that_a_change_would_miss(
+    client: TestClient,
+    name: str,
+) -> None:
+    for path in ("1001", "136/1001"):
+        response = client.get(PUBLIC + path, headers={name: "example.com"})
+        assert response.status_code == 200
+        assert response.headers[FOR_CLOUDFLARE] == "no-store"
 
 
 def test_cloudflare_keeps_no_failures(client: TestClient, storage: Storage) -> None:
@@ -78,7 +83,18 @@ def test_cloudflare_keeps_no_failures(client: TestClient, storage: Storage) -> N
     for path in ("1001", "136/1001"):
         response = client.get(PUBLIC + path)
         assert response.status_code == 503
-        assert FOR_CLOUDFLARE not in response.headers
+        assert response.headers[FOR_CLOUDFLARE] == "no-store"
+
+
+def test_cloudflare_keeps_nothing_while_the_default_avatar_is_missing(
+    client: TestClient,
+    storage: Storage,
+) -> None:
+    del storage.files["avatars/default.png"]
+    for path in ("1002", "136/1002"):
+        response = client.get(PUBLIC + path)
+        assert response.status_code == 404
+        assert response.headers[FOR_CLOUDFLARE] == "no-store"
 
 
 @pytest.mark.parametrize(
