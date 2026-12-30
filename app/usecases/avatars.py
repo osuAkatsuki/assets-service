@@ -79,11 +79,7 @@ async def change(content: bytes, uploader: Uploader) -> str:
         # Not by tag: one player who changes avatars all the time would soon use up what our plan allows for everybody.
         if not await cloudflare.clear_cache(
             "files",
-            [
-                f"{scheme}://{HOST}/{path}"
-                for scheme in ("https", "http")
-                for path in paths(uploader.user_id)
-            ],
+            [f"{scheme}://{HOST}/{uploader.user_id}" for scheme in ("https", "http")],
         ):
             raise NotStored
 
@@ -92,11 +88,6 @@ async def change(content: bytes, uploader: Uploader) -> str:
         extra={"upload_id": upload.id, "user_id": uploader.user_id},
     )
     return upload.id
-
-
-def paths(user_id: int) -> list[str]:
-    """Where a player's avatar is on `HOST`. A change clears these from Cloudflare's cache, so it may keep no others."""
-    return [str(user_id), *(f"{size}/{user_id}" for size in SIZES)]
 
 
 def cache_tag(user_id: int) -> str:

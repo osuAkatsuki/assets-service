@@ -58,7 +58,7 @@ AVATAR_SIZES = {
 
 
 PATH = "/public/api/v1/avatars/"
-USER_ID = re.compile(r"(?:.*/)?([1-9][0-9]{0,9})")
+USER_ID = re.compile(r"[1-9][0-9]{0,9}")
 
 
 # Cloudflare keeps another copy for each value of these, and a change wouldn't clear those.
@@ -76,19 +76,17 @@ HEADERS_WITH_OWN_COPIES = {
 
 def _tell_cloudflare(request: Request, response: Response) -> Response:
     """
-    Lets Cloudflare keep an avatar until it changes, or for a year, and nothing else. Browsers don't get to see these
-    headers.
+    Lets Cloudflare keep what the game asks for until the avatar changes, or for a year. It keeps nothing else, because a
+    change only clears that address. Browsers don't get to see these headers.
     """
     path = request.url.path.removeprefix(PATH)
-    user_id = USER_ID.fullmatch(path)
     if (
         response.status_code in (200, 304)
-        and user_id is not None
-        and path in app.usecases.avatars.paths(int(user_id[1]))
+        and USER_ID.fullmatch(path)
         and HEADERS_WITH_OWN_COPIES.isdisjoint(request.headers.keys())
     ):
         response.headers["Cloudflare-CDN-Cache-Control"] = "public, max-age=31536000"
-        response.headers["Cache-Tag"] = app.usecases.avatars.cache_tag(int(user_id[1]))
+        response.headers["Cache-Tag"] = app.usecases.avatars.cache_tag(int(path))
     else:
         response.headers["Cloudflare-CDN-Cache-Control"] = "no-store"
     return response

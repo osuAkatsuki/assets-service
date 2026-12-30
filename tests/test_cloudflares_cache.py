@@ -22,7 +22,7 @@ def avatars(storage: Storage) -> None:
     storage.files["avatars/1001.png"] = picture((20, 20))
 
 
-@pytest.mark.parametrize("path", ["1001", "136/1001", "256/1001", "1002", "136/1002"])
+@pytest.mark.parametrize("path", ["1001", "1002"])
 def test_cloudflare_keeps_what_a_change_clears(
     client: TestClient,
     upload_storage: UploadStorage,
@@ -30,7 +30,7 @@ def test_cloudflare_keeps_what_a_change_clears(
     cloudflare: Cloudflare,
     path: str,
 ) -> None:
-    player = int(path.split("/")[-1])
+    player = int(path)
     database.avatar_upload_ids[player] = None
     kept = client.get(PUBLIC + path)
     assert kept.status_code == 200
@@ -52,6 +52,8 @@ def test_cloudflare_keeps_what_a_change_clears(
     [
         "1001.png",
         "01001",
+        "136/1001",
+        "256/1001",
         "136/01001",
         "0136/1001",
         "137/1001",
@@ -61,7 +63,7 @@ def test_cloudflare_keeps_what_a_change_clears(
         "9" * 5000,
     ],
 )
-def test_cloudflare_keeps_no_unusual_addresses(client: TestClient, path: str) -> None:
+def test_cloudflare_keeps_no_other_addresses(client: TestClient, path: str) -> None:
     response = client.get(PUBLIC + path)
     assert response.status_code < 500
     assert response.headers[FOR_CLOUDFLARE] == "no-store"
