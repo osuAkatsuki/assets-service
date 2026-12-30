@@ -17,6 +17,7 @@ from app.api.v1.uploads import upload_response
 from app.api.v1.uploads import UserAgent
 from app.errors import Error
 from app.errors import ErrorCode
+from app.repositories.locks import AlreadyLocked
 from app.usecases.images import ImageType
 from app.usecases.uploads import Uploader
 
@@ -75,7 +76,10 @@ async def delete_profile_background(
     user_id: int,
     authorization: AdminAuthorization = Depends(authorize_admin),
 ):
-    data = await app.usecases.profile_backgrounds.remove(user_id, authorization)
+    try:
+        data = await app.usecases.profile_backgrounds.remove(user_id, authorization)
+    except AlreadyLocked:
+        return Response(status_code=503)
     if isinstance(data, Error):
         return Response(
             status_code=_get_status_code_for_error(data.code),

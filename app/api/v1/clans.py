@@ -13,6 +13,7 @@ from app.api.v1.uploads import PathId
 from app.api.v1.uploads import upload_response
 from app.api.v1.uploads import UploaderId
 from app.api.v1.uploads import UserAgent
+from app.repositories.locks import AlreadyLocked
 from app.usecases.uploads import Uploader
 
 router = APIRouter(
@@ -59,11 +60,17 @@ async def change_background(
 
 @router.delete("/icon")
 async def delete_icon(clan_id: PathId) -> Response:
-    is_removed = await app.usecases.clans.remove_icon(clan_id)
+    try:
+        is_removed = await app.usecases.clans.remove_icon(clan_id)
+    except AlreadyLocked:
+        is_removed = False
     return Response(status_code=204 if is_removed else 503)
 
 
 @router.delete("/background")
 async def delete_background(clan_id: PathId) -> Response:
-    is_removed = await app.usecases.clans.remove_background(clan_id)
+    try:
+        is_removed = await app.usecases.clans.remove_background(clan_id)
+    except AlreadyLocked:
+        is_removed = False
     return Response(status_code=204 if is_removed else 503)

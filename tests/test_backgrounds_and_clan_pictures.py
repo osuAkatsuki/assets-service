@@ -367,3 +367,30 @@ def test_removing_a_profile_background_takes_all_of_the_players_down(
     assert {address for _, address in cloudflare.cleared} == {
         f"media.akatsuki.gg/uploads/{upload_id}/" for upload_id in ids
     }
+
+
+@pytest.mark.parametrize(
+    ("address", "lock"),
+    [
+        (PROFILE_BACKGROUND, f"assets-service.profile-background.{PLAYER}"),
+        (ICON, "assets-service.clan-icon.7"),
+        (CLAN_BACKGROUND, "assets-service.clan-background.7"),
+    ],
+)
+def test_changes_never_cross(
+    client: TestClient,
+    upload_storage: UploadStorage,
+    database: Database,
+    address: str,
+    lock: str,
+) -> None:
+    database.locked.add(lock)
+    response = upload(client, address, picture((30, 30)))
+    assert (response.status_code, response.json()) == (503, {"code": "busy"})
+    assert client.delete(address, headers=AUTHORIZATION).status_code == 503
+    assert (upload_storage.files, database.uploads) == ({}, [])
+
+    database.locked.clear()
+    assert upload(client, address, picture((30, 30))).status_code == 200
+    assert client.delete(address, headers=AUTHORIZATION).status_code == 204
+    assert database.locked == set()
