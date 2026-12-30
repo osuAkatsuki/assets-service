@@ -4,6 +4,7 @@ import logging
 
 from fastapi import Response
 
+from app import pictures
 from app import thumbnails
 from app.adapters import s3
 from app.thumbnail_cache import Key
@@ -94,7 +95,7 @@ async def thumbnail_response(
             return _failed()
         return _picture(
             thumbnail.content,
-            thumbnails.CONTENT_TYPE,
+            pictures.WEBP_CONTENT_TYPE,
             _thumbnail_etag(thumbnail.original_etag, max_side),
             cache_control,
         )

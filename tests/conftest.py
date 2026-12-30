@@ -17,9 +17,18 @@ for name in (
     "AWS_S3_SECRET_ACCESS_KEY",
     "AWS_S3_ENDPOINT_URL",
     "AWS_S3_BUCKET_NAME",
+    "R2_ACCESS_KEY_ID",
+    "R2_SECRET_ACCESS_KEY",
+    "R2_ENDPOINT_URL",
+    "R2_BUCKET_NAME",
+    "DB_USER",
+    "DB_PASS",
+    "DB_HOST",
+    "DB_NAME",
 ):
     os.environ[name] = "test"
 os.environ["APP_PORT"] = "80"
+os.environ["DB_PORT"] = "3306"
 os.environ["DEFAULT_AVATAR_FILENAME"] = "default.png"
 
 import app.api.v1.responses
@@ -82,6 +91,33 @@ def storage(monkeypatch: pytest.MonkeyPatch) -> Storage:
         ThumbnailCache(max_bytes=1024 * 1024),
     )
     return storage
+
+
+class PublicStorage:
+    """Takes files like R2."""
+
+    def __init__(self) -> None:
+        self.files: dict[str, dict[str, object]] = {}
+        self.refused_prefix: str | None = None
+
+    async def put_object(self, *, Bucket: str, Key: str, **file: object) -> None:
+        if self.refused_prefix is not None and Key.startswith(self.refused_prefix):
+            raise _refusal(botocore.exceptions.ClientError, 500)
+        self.files[Key] = file
+
+
+@pytest.fixture
+def public_storage(monkeypatch: pytest.MonkeyPatch) -> PublicStorage:
+    public_storage = PublicStorage()
+    monkeypatch.setattr(app.clients, "r2_client", public_storage, raising=False)
+    return public_storage
+
+
+@pytest.fixture
+def database(monkeypatch: pytest.MonkeyPatch) -> mock.Mock:
+    database = mock.Mock(execute=mock.AsyncMock())
+    monkeypatch.setattr(app.clients, "database", database, raising=False)
+    return database
 
 
 @pytest.fixture

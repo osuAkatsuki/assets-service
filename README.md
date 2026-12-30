@@ -15,3 +15,24 @@ the avatar changed. Those that are animated, or that can't be read, are sent as 
 stored.
 
 For performance reasons, eventually this should likely be redesigned to proxy to a CDN.
+
+## Uploads
+
+`POST /api/v1/uploads` stores a picture that a player uploaded, and answers with the upload's `id`. Only our own services
+can call it, with the `X-Api-Key` header. They check whether the player may upload it, and save the `id` where it's shown.
+
+| Form field | |
+|---|---|
+| `type` | `avatar` |
+| `file` | A PNG, JPEG, GIF or WebP of at most 10 MB, 4096 pixels on each side and 12 megapixels |
+| `uploaded_by_user_id`, `ip_address`, `user_agent` | Who sent it. They're kept for reports of abuse. |
+
+A picture that can't be used is answered with 422 and the `code` `too_big` or `not_a_picture`.
+
+Every upload has a row in the `uploads` table of [mysql-database](https://github.com/osuAkatsuki/mysql-database), and these
+files in Cloudflare R2:
+
+| File | |
+|---|---|
+| `uploads/<id>/136.webp`, `uploads/<id>/256.webp` | What players get, by the longest side in pixels. They never change, so they can be kept forever. |
+| `originals/<original_name>` | The file as it was sent, for reports of abuse. It can tell where a photo was taken, so never show its name to players. |
