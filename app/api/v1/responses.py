@@ -13,13 +13,11 @@ async def picture_response(
     *,
     directory: str,
     file_name: str,
-    default_file_name: str | None = None,
+    default_file_name: str,
     known_etag: str | None,
 ) -> Response:
-    """Answers with a picture, or without a body if the client's version (its `If-None-Match`) is still the same."""
+    """Answers with a picture or the default one, or without a body if the client's version (its `If-None-Match`) is still the same."""
     for name in (file_name, default_file_name):
-        if name is None:
-            continue
         download = await s3.download(name, directory, known_etag)
         if isinstance(download, s3.Download):
             return _picture(

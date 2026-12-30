@@ -2,7 +2,6 @@ import logging
 
 from fastapi import APIRouter
 from fastapi import Depends
-from fastapi import Header
 from fastapi import Response
 from fastapi import UploadFile
 
@@ -10,7 +9,6 @@ import app.usecases.profile_backgrounds
 from app import pictures
 from app.api.authorization import AdminAuthorization
 from app.api.authorization import authorize_admin
-from app.api.v1.responses import picture_response
 from app.api.v1.uploads import IPAddress
 from app.api.v1.uploads import PathId
 from app.api.v1.uploads import upload_response
@@ -18,7 +16,6 @@ from app.api.v1.uploads import UserAgent
 from app.errors import Error
 from app.errors import ErrorCode
 from app.repositories.locks import AlreadyLocked
-from app.usecases.images import ImageType
 from app.usecases.uploads import Uploader
 
 router = APIRouter()
@@ -35,21 +32,6 @@ def _get_status_code_for_error(error_code: ErrorCode) -> int:
             extra={"error_code": error_code},
         )
         return 500
-
-
-@router.get("/public/api/v1/profile-backgrounds/{file_path:path}")
-async def get_profile_background(
-    file_path: str,
-    if_none_match: str | None = Header(None),
-):
-    if ".." in file_path or "/" in file_path:
-        return Response(status_code=404)
-
-    return await picture_response(
-        directory=ImageType.USER_PROFILE_BACKGROUND.get_s3_folder(),
-        file_name=file_path,
-        known_etag=if_none_match,
-    )
 
 
 @router.put(
