@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import os
+import time
 from collections.abc import AsyncIterator
 from typing import Any
 from unittest import mock
@@ -148,6 +150,24 @@ class Database:
     def __init__(self) -> None:
         self.uploads: list[dict[str, object]] = []
         self.avatar_upload_ids: dict[object, object] = {1001: None}
+        self.locked: set[str] = set()
+
+    @contextlib.asynccontextmanager
+    async def connection(self) -> AsyncIterator[Database]:
+        yield self
+
+    async def fetch_val(self, query: str, values: dict[str, Any]) -> int:
+        name = values["name"]
+        if "RELEASE_LOCK" in query:
+            self.locked.remove(name)
+            return 1
+        deadline = time.monotonic() + values["max_wait"]
+        while name in self.locked:
+            if time.monotonic() > deadline:
+                return 0
+            await asyncio.sleep(0.001)
+        self.locked.add(name)
+        return 1
 
     @contextlib.asynccontextmanager
     async def transaction(self) -> AsyncIterator[None]:

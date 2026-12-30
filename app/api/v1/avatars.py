@@ -22,6 +22,7 @@ from app.api.v1.responses import picture_response
 from app.api.v1.responses import thumbnail_response
 from app.errors import Error
 from app.errors import ErrorCode
+from app.repositories.locks import LockNotAvailable
 from app.usecases.images import ImageType
 from app.usecases.uploads import Busy
 from app.usecases.uploads import NotStored
@@ -116,7 +117,7 @@ async def change_avatar(
         )
     except pictures.RefusedPicture as exc:
         return JSONResponse({"code": exc.refusal.value}, status_code=422)
-    except Busy:
+    except (Busy, LockNotAvailable):
         return JSONResponse({"code": "busy"}, status_code=503)
     except NotStored:
         return JSONResponse({"code": "service_unavailable"}, status_code=503)
@@ -130,7 +131,10 @@ async def delete_avatar(
     user_id: int,
     authorization: AdminAuthorization = Depends(authorize_admin),
 ):
-    data = await app.usecases.avatars.remove(user_id, authorization)
+    try:
+        data = await app.usecases.avatars.remove(user_id, authorization)
+    except LockNotAvailable:
+        return Response(status_code=503)
     if isinstance(data, Error):
         return Response(
             status_code=_get_status_code_for_error(data.code),
