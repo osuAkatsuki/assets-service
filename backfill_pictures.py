@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import functools
 import hashlib
 import ipaddress
 import logging
@@ -20,6 +21,7 @@ from typing import Any
 
 import aiohttp
 from aiohttp.abc import ResolveResult
+from aiohttp.helpers import is_ip_address
 from PIL import Image
 from yarl import URL
 
@@ -37,6 +39,8 @@ from app.usecases import backgrounds
 from app.usecases import profile_backgrounds
 from app.usecases.clans import background_lock_name
 from app.usecases.clans import icon_lock_name
+from app.usecases.clans import remove_background
+from app.usecases.clans import remove_icon
 from app.usecases.clans import resize_icon
 from app.usecases.images import ImageType
 from app.usecases.uploads import NotStored
@@ -57,6 +61,9 @@ DOWNLOADS_AT_ONCE = 16
 MAX_REDIRECTS = 5
 TIMEOUT = aiohttp.ClientTimeout(total=20)
 
+# One at a time, as they can take hundreds of MB
+_opening = asyncio.Lock()
+
 
 @dataclass(frozen=True)
 class OldPicture:
@@ -67,6 +74,10 @@ class OldPicture:
     content: bytes
     changed_at: datetime
 
+    @functools.cached_property
+    def sha256(self) -> str:
+        return hashlib.sha256(self.content).hexdigest()
+
 
 @dataclass(frozen=True)
 class ExistingUpload:
@@ -76,7 +87,10 @@ class ExistingUpload:
 
 
 def allow_what_exists() -> None:
-    """Some old backgrounds are bigger than what the website accepts now. Nobody should lose theirs."""
+    """
+    Some old backgrounds are bigger than what the website accepts now, and nobody should lose theirs. Not for files from
+    other websites.
+    """
     pictures.MAX_BYTES = 64 * 1024 * 1024
     pictures.MAX_SIDE = 16_000
     pictures.MAX_PIXELS = Image.MAX_IMAGE_PIXELS = 100_000_000
@@ -92,40 +106,46 @@ async def backfill_profile_background(
     is_dry_run: bool,
 ) -> str:
     """Returns what became of it."""
-    is_picture = kind in (1, 3)
-    if is_picture and not FILE_NAME.fullmatch(value):
-        return "not a file name"
-    if kind == 2 and not COLOUR.fullmatch(value):
-        return "not a colour"
+    # Also around the download, so that a background that staff remove meanwhile stays gone.
+    async with only_one(profile_backgrounds.lock_name(user_id)):
+        uploads = await fetch_uploads(UploadType.PROFILE_BACKGROUND, user_id, None)
+        if any(not upload.is_backfilled for upload in uploads):
+            return "uploaded a new one"
 
-    if not is_picture:
-        colour = value.lower() if kind == 2 else None
-        async with only_one(profile_backgrounds.lock_name(user_id)):
-            uploads = await fetch_uploads(UploadType.PROFILE_BACKGROUND, user_id, None)
-            if any(not upload.is_backfilled for upload in uploads):
-                return "uploaded a new one"
+        if kind == 0 or (kind == 2 and COLOUR.fullmatch(value)):
+            colour = value.lower() if kind == 2 else None
             if not is_dry_run:
                 await set_colour(user_id, colour)
-        return "colour" if colour else "nothing"
+            return "colour" if colour else "nothing"
+        if kind not in (1, 3) or not FILE_NAME.fullmatch(value):
+            return "not a background"
 
-    file = await s3.download(value, ImageType.USER_PROFILE_BACKGROUND.get_s3_folder())
-    if file is NoDownload.NOT_FOUND:
-        return "file is gone"
-    if isinstance(file, NoDownload):
-        return "failed: not downloaded"
-    return await store(
-        OldPicture(
+        file = await s3.download(
+            value,
+            ImageType.USER_PROFILE_BACKGROUND.get_s3_folder(),
+        )
+        if file is NoDownload.NOT_FOUND:
+            return "file is gone"
+        if isinstance(file, NoDownload):
+            return "failed: not downloaded"
+        old = OldPicture(
             UploadType.PROFILE_BACKGROUND,
             user_id,
             None,
             file.body,
             file.last_modified,
-        ),
-        lambda image: profile_backgrounds.resize(file.body, image),
-        profile_backgrounds.lock_name(user_id),
-        lambda upload_id: users.set_profile_background_upload_id(user_id, upload_id),
-        is_dry_run=is_dry_run,
-    )
+        )
+        if any(upload.sha256 == old.sha256 for upload in uploads):
+            return "already an upload"
+        return await store(
+            old,
+            lambda image: profile_backgrounds.resize(old.content, image),
+            lambda upload_id: users.set_profile_background_upload_id(
+                user_id,
+                upload_id,
+            ),
+            is_dry_run=is_dry_run,
+        )
 
 
 async def backfill_clan_picture(
@@ -144,51 +164,48 @@ async def backfill_clan_picture(
     if content is None:
         return "gone"
     is_icon = upload_type is UploadType.CLAN_ICON
-    return await store(
-        OldPicture(upload_type, None, clan_id, content, datetime.now(UTC)),
-        resize_icon if is_icon else backgrounds.resize,
-        icon_lock_name(clan_id) if is_icon else background_lock_name(clan_id),
-        lambda upload_id: (
-            clans.set_icon_upload_id(clan_id, upload_id)
-            if is_icon
-            else clans.set_background_upload_id(clan_id, upload_id)
-        ),
-        is_dry_run=is_dry_run,
-    )
+    lock_name = icon_lock_name(clan_id) if is_icon else background_lock_name(clan_id)
+    async with only_one(lock_name):
+        # Also if it was removed since then, and whatever the website sends now
+        if await fetch_uploads(upload_type, None, clan_id):
+            return "already has an upload"
+        return await store(
+            OldPicture(upload_type, None, clan_id, content, datetime.now(UTC)),
+            resize_icon if is_icon else backgrounds.resize,
+            lambda upload_id: (
+                clans.set_icon_upload_id(clan_id, upload_id)
+                if is_icon
+                else clans.set_background_upload_id(clan_id, upload_id)
+            ),
+            is_dry_run=is_dry_run,
+        )
 
 
 async def store(
     old: OldPicture,
     resize: Callable[[Image.Image], dict[int, bytes]],
-    lock_name: str,
     show: Callable[[str], Coroutine[Any, Any, bool]],
     *,
     is_dry_run: bool,
 ) -> str:
-    """Returns what became of it."""
-    sha256 = hashlib.sha256(old.content).hexdigest()
-    async with only_one(lock_name):
-        uploads = await fetch_uploads(old.type, old.user_id, old.clan_id)
-        if any(not upload.is_backfilled for upload in uploads):
-            return "uploaded a new one"
-        if any(upload.sha256 == sha256 for upload in uploads):
-            return "already an upload"
-        try:
+    """Returns what became of it. The caller has to have the lock."""
+    try:
+        async with _opening:
             picture, webp_by_size = await asyncio.to_thread(
                 open_and_resize,
                 old.content,
                 resize,
             )
-        except pictures.RefusedPicture as exc:
-            return exc.refusal.value
-        if is_dry_run:
-            return "would be stored"
-        upload_id = str(uuid.uuid4())
-        await store_files(upload_id, old.content, picture.format, webp_by_size)
-        async with app.clients.database.transaction():
-            await create_backfilled_upload(upload_id, old, sha256, picture)
-            if not await show(upload_id):
-                raise RuntimeError(f"There's nobody anymore who had {old.type.value}")
+    except pictures.RefusedPicture as exc:
+        return exc.refusal.value
+    if is_dry_run:
+        return "would be stored"
+    upload_id = str(uuid.uuid4())
+    await store_files(upload_id, old.content, picture.format, webp_by_size)
+    async with app.clients.database.transaction():
+        await create_backfilled_upload(upload_id, old, picture)
+        if not await show(upload_id):
+            raise RuntimeError(f"There's nobody anymore who had {old.type.value}")
     return "stored"
 
 
@@ -216,14 +233,13 @@ class OnlyPublicAddresses(aiohttp.ThreadedResolver):
 
 
 def is_website(address: URL) -> bool:
-    """aiohttp doesn't resolve IP addresses, so they aren't allowed at all."""
-    if address.scheme not in ("http", "https") or not address.host:
-        return False
-    try:
-        ipaddress.ip_address(address.host)
-    except ValueError:
-        return address.port in (80, 443)
-    return False
+    """aiohttp connects to IP addresses without a resolver, also to short ones like 127.1, so none are allowed."""
+    return (
+        address.scheme in ("http", "https")
+        and address.port in (80, 443)
+        and address.host is not None
+        and not is_ip_address(address.host)
+    )
 
 
 async def download_from_website(
@@ -272,7 +288,6 @@ async def fetch_uploads(
 async def create_backfilled_upload(
     upload_id: str,
     old: OldPicture,
-    sha256: str,
     picture: pictures.Picture,
 ) -> None:
     await app.clients.database.execute(
@@ -292,7 +307,7 @@ async def create_backfilled_upload(
             "uploaded_by_user_id": old.user_id,
             "clan_id": old.clan_id,
             "uploaded_at": old.changed_at.astimezone(UTC).replace(tzinfo=None),
-            "original_sha256": sha256,
+            "original_sha256": old.sha256,
             "original_format": picture.format,
             "original_bytes": len(old.content),
             "original_width": picture.width,
@@ -323,6 +338,7 @@ async def backfill_profile_backgrounds(
         query="""
             SELECT uid, type, value
             FROM profile_backgrounds
+            INNER JOIN users ON users.id = uid
             WHERE time >= :changed_since
             ORDER BY uid
             LIMIT :limit
@@ -395,6 +411,30 @@ async def backfill_clan_pictures(
     return results
 
 
+async def remove_cleared_clan_pictures(*, is_dry_run: bool) -> dict[str, list[int]]:
+    """
+    Until the API is deployed, a clan's picture is removed by clearing its address. This does the same for the copies
+    that an earlier run made. Returns the clans.
+    """
+    rows = await app.clients.database.fetch_all(
+        query="""
+            SELECT clans.id, uploads.type
+            FROM clans
+            INNER JOIN uploads ON uploads.id IN (clans.icon_upload_id, clans.background_upload_id)
+            WHERE uploads.is_backfilled = 1
+            AND TRIM(CASE uploads.type WHEN 'clan_icon' THEN COALESCE(clans.icon, '') ELSE clans.background END) = ''
+        """,
+    )
+    results: dict[str, list[int]] = defaultdict(list)
+    for row in rows:
+        is_icon = row["type"] == UploadType.CLAN_ICON.value
+        remove = remove_icon if is_icon else remove_background
+        is_removed = is_dry_run or await remove(row["id"])
+        result = "removed" if is_removed else "failed: not removed"
+        results[f"{row['type']}: {result}"].append(row["id"])
+    return results
+
+
 async def or_failure(backfilling: Coroutine[Any, Any, str]) -> str:
     """One that fails shouldn't stop the others. Running it again tries those again."""
     try:
@@ -408,13 +448,15 @@ async def or_failure(backfilling: Coroutine[Any, Any, str]) -> str:
 async def run(arguments: argparse.Namespace) -> None:
     async with connected_clients(database_connections=DOWNLOADS_AT_ONCE + 1):
         if arguments.what == "backgrounds":
+            allow_what_exists()
             results = await backfill_profile_backgrounds(
                 arguments.changed_since,
                 arguments.limit,
                 is_dry_run=arguments.dry_run,
             )
         else:
-            results = await backfill_clan_pictures(
+            results = await remove_cleared_clan_pictures(is_dry_run=arguments.dry_run)
+            results |= await backfill_clan_pictures(
                 arguments.limit,
                 is_dry_run=arguments.dry_run,
             )
@@ -437,7 +479,6 @@ def main() -> None:
         help="only backgrounds from this Unix time on, which is when an earlier run started",
     )
     app.logging.configure_logging()
-    allow_what_exists()
     asyncio.run(run(parser.parse_args()))
 
 
