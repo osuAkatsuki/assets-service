@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
+from weakref import WeakValueDictionary
 
 from PIL import Image
 
@@ -25,6 +27,10 @@ from app.usecases.uploads import Uploader
 # How big the squares are, in pixels: for lists, and for pages about a single player. Smaller pictures don't get bigger.
 SIZES = (136, 256)
 GAME_SIZE = 256
+
+# An avatar is in the database and in two storages. With one change at a time for each player, those always agree. This
+# relies on the service being a single process. Locks that nobody uses disappear.
+_changing: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
 
 
 class UserNotFound(Exception):
@@ -50,20 +56,21 @@ async def change(content: bytes, uploader: Uploader) -> str:
         _resize,
     )
     await store_files(upload, content, resized.webp_by_size)
-    async with app.clients.database.transaction():
-        await uploads.create(upload)
-        if not await users.set_avatar_upload_id(uploader.user_id, upload.id):
-            raise UserNotFound
+    async with _changing.setdefault(uploader.user_id, asyncio.Lock()):
+        async with app.clients.database.transaction():
+            await uploads.create(upload)
+            if not await users.set_avatar_upload_id(uploader.user_id, upload.id):
+                raise UserNotFound
 
-    # The game only knows the player's id, so its copy is always in the same place. If this fails, the player is told to
-    # try again, and the game shows the avatar from before until then.
-    if not await s3.put(
-        file_name=f"{uploader.user_id}.png",
-        directory=ImageType.USER_AVATAR.get_s3_folder(),
-        content=resized.game_png,
-        content_type="image/png",
-    ):
-        raise NotStored
+        # The game only knows the player's id, so its copy is always in the same place. If this fails, the player is told
+        # to try again, and the game shows the avatar from before until then.
+        if not await s3.put(
+            file_name=f"{uploader.user_id}.png",
+            directory=ImageType.USER_AVATAR.get_s3_folder(),
+            content=resized.game_png,
+            content_type="image/png",
+        ):
+            raise NotStored
 
     logging.info(
         "Changed an avatar",
@@ -81,18 +88,16 @@ def _resize(image: Image.Image) -> ResizedAvatar:
 
 async def remove(user_id: int, authorization: AbstractAuthorization) -> None | Error:
     """Also takes down the avatars that the player had before, whose addresses somebody may still have."""
-    async with app.clients.database.transaction():
-        current_upload_id = await users.fetch_avatar_upload_id(user_id)
+    async with _changing.setdefault(user_id, asyncio.Lock()):
         upload_ids = await uploads.fetch_ids_of_user(user_id, UploadType.AVATAR)
-    if not await delete_public_files(upload_ids, SIZES):
-        return Error("Service Unavailable", ErrorCode.SERVICE_UNAVAILABLE)
-    error = await delete_image(
-        image_type=ImageType.USER_AVATAR,
-        no_ext_file_name=f"{user_id}",
-        authorization=authorization,
-    )
-    if error is not None:
-        return error
-    if current_upload_id is not None:
-        await users.clear_avatar_upload_id(user_id, current_upload_id)
-    return None
+        if not await delete_public_files(upload_ids, SIZES):
+            return Error("Service Unavailable", ErrorCode.SERVICE_UNAVAILABLE)
+        error = await delete_image(
+            image_type=ImageType.USER_AVATAR,
+            no_ext_file_name=f"{user_id}",
+            authorization=authorization,
+        )
+        if error is not None:
+            return error
+        await users.clear_avatar_upload_id(user_id)
+        return None

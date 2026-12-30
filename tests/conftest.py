@@ -149,9 +149,6 @@ class Database:
             self.uploads, self.avatar_upload_ids = before
             raise
 
-    async def fetch_val(self, query: str, values: dict[str, object]) -> object:
-        return self.avatar_upload_ids.get(values["user_id"])
-
     async def fetch_all(
         self,
         query: str,
@@ -168,15 +165,10 @@ class Database:
         if "INSERT INTO uploads" in query:
             self.uploads.append(values)
             return 0
-        user_id, upload_id = values["user_id"], values["upload_id"]
-        if "SET avatar_upload_id = NULL" in query:
-            if self.avatar_upload_ids.get(user_id) != upload_id:
-                return 0
-            self.avatar_upload_ids[user_id] = None
-            return 1
+        user_id = values["user_id"]
         if user_id not in self.avatar_upload_ids:
             return 0
-        self.avatar_upload_ids[user_id] = upload_id
+        self.avatar_upload_ids[user_id] = values.get("upload_id")
         return 1
 
 

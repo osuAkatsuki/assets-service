@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import io
 import struct
+from collections.abc import Awaitable
 
 import httpx
 import pytest
@@ -13,7 +14,10 @@ from PIL import Image
 from PIL import ImageCms
 
 from app import pictures
+from app.api.authorization import AdminAuthorization
+from app.usecases import avatars
 from app.usecases import uploads
+from app.usecases.uploads import Uploader
 from tests.conftest import Database
 from tests.conftest import Storage
 from tests.conftest import UploadStorage
@@ -453,6 +457,49 @@ def test_removing_an_avatar_can_be_tried_again(
     assert not game_storage.files
     assert not [name for name in upload_storage.files if name.startswith("public/")]
     assert database.avatar_upload_ids == {PLAYER: None}
+
+
+@pytest.mark.parametrize("first", ["change", "remove"])
+def test_a_change_and_a_removal_at_once_leave_all_of_an_avatar_or_nothing(
+    upload_storage: UploadStorage,
+    game_storage: Storage,
+    database: Database,
+    monkeypatch: pytest.MonkeyPatch,
+    first: str,
+) -> None:
+    def change() -> Awaitable[object]:
+        return avatars.change(picture((10, 10)), Uploader(PLAYER, "192.0.2.1", ""))
+
+    def remove() -> Awaitable[object]:
+        return avatars.remove(PLAYER, AdminAuthorization())
+
+    async def both_at_once() -> None:
+        await change()
+        reached = asyncio.Event()
+        operation = "put_object" if first == "change" else "delete_object"
+        finish = getattr(game_storage, operation)
+
+        async def slowly(**file: object) -> None:
+            reached.set()
+            await asyncio.sleep(0.1)
+            await finish(**file)
+
+        monkeypatch.setattr(game_storage, operation, slowly)
+        slow, other = (change, remove) if first == "change" else (remove, change)
+        slow_one = asyncio.ensure_future(slow())
+        await reached.wait()
+        await other()
+        await slow_one
+
+    asyncio.run(both_at_once())
+    public = [name for name in upload_storage.files if name.startswith("public/")]
+    shown = database.avatar_upload_ids[PLAYER]
+    # The one that came second wins.
+    if first == "change":
+        assert (shown, public, game_storage.files) == (None, [], {})
+    else:
+        assert public and all(f"/{shown}/" in name for name in public)
+        assert game_storage.files.keys() == {"avatars/1001.png"}
 
 
 def test_only_our_services_can_change_avatars(
