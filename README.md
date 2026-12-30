@@ -1,8 +1,9 @@
 # assets-service
 A service for managing static content.
 
-Responsible for distributing user avatars and profile backgrounds from S3, and for deleting them. Uploads don't go
-through this service: akatsuki-api writes them to S3 directly.
+Responsible for distributing user avatars and profile backgrounds from S3, and for deleting them. akatsuki-api writes
+those to S3 directly. Pictures sent to [the upload endpoint](#uploads) are stored in Cloudflare R2 instead, and aren't
+shown anywhere yet.
 
 | Address | Picture | Kept by browsers |
 |---|---|---|
@@ -18,8 +19,9 @@ For performance reasons, eventually this should likely be redesigned to proxy to
 
 ## Uploads
 
-`POST /api/v1/uploads` stores a picture that a player uploaded, and answers with the upload's `id`, a UUID. Only our own services
-can call it, with the `X-Api-Key` header. They check whether the player may upload it, and save the `id` where it's shown.
+`POST /api/v1/uploads` stores a picture that a player uploaded, and answers with the upload's `id`, a UUID. Only our own
+services can call it, with the `X-Api-Key` header. They check whether the player may upload it, and save the `id` where
+it's shown.
 
 | Form field | |
 |---|---|
