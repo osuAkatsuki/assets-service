@@ -1,4 +1,5 @@
 import logging
+import re
 from typing import Annotated
 
 from fastapi import APIRouter
@@ -6,6 +7,7 @@ from fastapi import Depends
 from fastapi import Form
 from fastapi import Header
 from fastapi import Path
+from fastapi import Request
 from fastapi import Response
 from fastapi import UploadFile
 from fastapi.responses import JSONResponse
@@ -55,8 +57,29 @@ AVATAR_SIZES = {
 }
 
 
-@router.get("/public/api/v1/avatars/{max_side:int}/{user_id:int}")
+PATH = "/public/api/v1/avatars/"
+USER_ID = re.compile(r"(?:.*/)?([1-9][0-9]{0,9})")
+
+
+def _let_cloudflare_keep(request: Request, response: Response) -> Response:
+    """Until the avatar changes, or for a year. Browsers don't get to see these headers."""
+    path = request.url.path.removeprefix(PATH)
+    user_id = USER_ID.fullmatch(path)
+    if (
+        response.status_code in (200, 304)
+        and user_id is not None
+        and path in app.usecases.avatars.paths(int(user_id[1]))
+        # Cloudflare keeps a copy for each website that asks from a script, and a change wouldn't clear those.
+        and "origin" not in request.headers
+    ):
+        response.headers["Cloudflare-CDN-Cache-Control"] = "public, max-age=31536000"
+        response.headers["Cache-Tag"] = app.usecases.avatars.cache_tag(int(user_id[1]))
+    return response
+
+
+@router.get(PATH + "{max_side:int}/{user_id:int}")
 async def get_small_avatar(
+    request: Request,
     max_side: int,
     user_id: int,
     if_none_match: str | None = Header(None),
@@ -65,7 +88,7 @@ async def get_small_avatar(
     if cache_control is None:
         return Response(status_code=404)
 
-    return await thumbnail_response(
+    response = await thumbnail_response(
         directory=ImageType.USER_AVATAR.get_s3_folder(),
         file_name=f"{user_id}.png",
         default_file_name=settings.DEFAULT_AVATAR_FILENAME,
@@ -73,10 +96,12 @@ async def get_small_avatar(
         max_side=max_side,
         cache_control=cache_control,
     )
+    return _let_cloudflare_keep(request, response)
 
 
-@router.get("/public/api/v1/avatars/{file_path:path}")
+@router.get(PATH + "{file_path:path}")
 async def get_avatar(
+    request: Request,
     file_path: str,
     if_none_match: str | None = Header(None),
 ):
@@ -86,13 +111,14 @@ async def get_avatar(
     if not file_path.endswith(".png"):
         file_path += ".png"
 
-    return await picture_response(
+    response = await picture_response(
         directory=ImageType.USER_AVATAR.get_s3_folder(),
         file_name=file_path,
         # Most players never choose an avatar, so there's one for all of them.
         default_file_name=settings.DEFAULT_AVATAR_FILENAME,
         known_etag=if_none_match,
     )
+    return _let_cloudflare_keep(request, response)
 
 
 def _without_scope(ip_address: IPvAnyAddress) -> IPvAnyAddress:

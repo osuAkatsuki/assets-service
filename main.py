@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from urllib.parse import quote
 
 import aiobotocore.session
+import aiohttp
 import uvicorn
 from aiobotocore.config import AioConfig
 from databases import Database
@@ -59,6 +60,11 @@ async def connected_clients(
             config=config,
         ) as app.clients.r2_client,
         create_database(database_connections) as app.clients.database,
+        aiohttp.ClientSession(
+            "https://api.cloudflare.com/client/v4/",
+            headers={"Authorization": f"Bearer {settings.CLOUDFLARE_CACHE_TOKEN}"},
+            timeout=aiohttp.ClientTimeout(total=10),
+        ) as app.clients.cloudflare_client,
     ):
         yield
 

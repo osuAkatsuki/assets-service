@@ -11,9 +11,13 @@ from PIL import Image
 
 import settings
 from app import pictures
+from app.adapters import cloudflare
 from app.adapters import r2
 from app.repositories.uploads import Upload
 from app.repositories.uploads import UploadType
+
+# Where Cloudflare serves the public bucket
+PUBLIC_HOST = "media.akatsuki.gg"
 
 # An upload never changes. A new picture is a new upload, with another address.
 KEEP_FOREVER = "public, max-age=31536000, immutable"
@@ -127,6 +131,9 @@ async def delete_public_files(upload_ids: list[str], sizes: tuple[int, ...]) -> 
     return await r2.delete(
         settings.R2_BUCKET_NAME,
         [_public_key(upload_id, size) for upload_id in upload_ids for size in sizes],
+    ) and await cloudflare.clear_cache(
+        "prefixes",
+        [f"{PUBLIC_HOST}/uploads/{upload_id}/" for upload_id in upload_ids],
     )
 
 

@@ -7,6 +7,7 @@ from PIL import Image
 
 import app.clients
 from app import pictures
+from app.adapters import cloudflare
 from app.adapters import s3
 from app.api.authorization import AbstractAuthorization
 from app.errors import Error
@@ -26,6 +27,9 @@ from app.usecases.uploads import Uploader
 # How big the squares are, in pixels: for lists, and for pages about a single player. Smaller pictures don't get bigger.
 SIZES = (136, 256)
 GAME_SIZE = 256
+
+# Where Cloudflare serves the avatars that are found by the player's id
+HOST = "a.akatsuki.gg"
 
 
 class UserNotFound(Exception):
@@ -71,12 +75,32 @@ async def change(content: bytes, uploader: Uploader) -> str:
             content_type="image/png",
         ):
             raise NotStored
+        # Not by tag: one player who changes avatars all the time would soon use up what our plan allows for everybody.
+        if not await cloudflare.clear_cache(
+            "files",
+            [
+                f"{scheme}://{HOST}/{path}"
+                for scheme in ("https", "http")
+                for path in paths(uploader.user_id)
+            ],
+        ):
+            raise NotStored
 
     logging.info(
         "Changed an avatar",
         extra={"upload_id": upload.id, "user_id": uploader.user_id},
     )
     return upload.id
+
+
+def paths(user_id: int) -> list[str]:
+    """Where a player's avatar is on `HOST`. A change clears these from Cloudflare's cache, so it may keep no others."""
+    return [str(user_id), *(f"{size}/{user_id}" for size in SIZES)]
+
+
+def cache_tag(user_id: int) -> str:
+    """Finds the avatar in Cloudflare's cache, however its address was written."""
+    return f"avatar-{user_id}"
 
 
 def lock_name(user_id: int) -> str:
@@ -109,5 +133,7 @@ async def remove(user_id: int, authorization: AbstractAuthorization) -> None | E
         )
         if error is not None:
             return error
+        if not await cloudflare.clear_cache("tags", [cache_tag(user_id)]):
+            return Error("Service Unavailable", ErrorCode.SERVICE_UNAVAILABLE)
         await users.clear_avatar_upload_id(user_id)
         return None
