@@ -2,7 +2,8 @@
 """
 Makes an upload of every avatar from before the uploads table. The game's copy stays as it is.
 
-It can be stopped at any time and started again: players who have an upload are skipped.
+It can be stopped at any time and started again: players who have an upload are skipped. Run it in a container of its own,
+so that its processes stop with it.
 """
 from __future__ import annotations
 
@@ -240,7 +241,9 @@ def resize(content: bytes) -> Resized | str:
 
 
 async def store(avatar: Avatar, resized: Resized) -> bool:
-    """Returns whether it's still the player's avatar. Otherwise, it isn't stored."""
+    """
+    Returns whether it's still the player's avatar. Otherwise, it isn't stored. Raises `NotStored` if something is broken.
+    """
     async with only_one(lock_name(avatar.user_id)):
         if await uploads.fetch_ids_of_user(avatar.user_id, UploadType.AVATAR):
             return False
@@ -249,6 +252,8 @@ async def store(avatar: Avatar, resized: Resized) -> bool:
             ImageType.USER_AVATAR.get_s3_folder(),
             known_etag=avatar.etag,
         )
+        if now is NoDownload.FAILED:
+            raise NotStored
         if now is not NoDownload.NOT_MODIFIED:
             return False
 

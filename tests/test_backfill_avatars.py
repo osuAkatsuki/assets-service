@@ -165,6 +165,28 @@ def test_failures_are_listed(
     assert database.avatar_upload_ids[1001] is None
 
 
+def test_it_stops_when_storage_goes_down_later(
+    storage: Storage,
+    upload_storage: UploadStorage,
+    database: Database,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database.avatar_upload_ids = dict.fromkeys(range(1000, 1050))
+    for user_id in database.avatar_upload_ids:
+        storage.files[f"avatars/{user_id}.png"] = picture((10, 10))
+    resize = backfill_avatars.resize
+
+    def fail_while_resizing(content: bytes) -> backfill_avatars.Resized | str:
+        storage.broken = len(storage.sent) == len(storage.files)
+        return resize(content)
+
+    monkeypatch.setattr(backfill_avatars, "resize", fail_while_resizing)
+    with pytest.raises(ExceptionGroup) as stopped:
+        backfill()
+    assert stopped.group_contains(TooManyFailures)
+    assert not upload_storage.files
+
+
 def test_it_stops_when_storage_is_down(
     storage: Storage,
     upload_storage: UploadStorage,
