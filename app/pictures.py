@@ -206,11 +206,14 @@ def animated_webp(content: bytes) -> bytes | None:
                 > MAX_ANIMATION_PIXELS
             ):
                 raise RefusedPicture(Refusal.TOO_BIG)
+            size = animation.size
             # Without them, Pillow would show every frame for as long as the first.
-            durations = [
-                _shown_for(frame.info.get("duration", 0))
-                for frame in ImageSequence.Iterator(animation)
-            ]
+            durations = []
+            for frame in ImageSequence.Iterator(animation):
+                # A file can say that it's tiny, and still have huge frames later.
+                if frame.size != size:
+                    raise RefusedPicture(Refusal.TOO_BIG)
+                durations.append(_shown_for(frame.info.get("duration", 0)))
             webp = io.BytesIO()
             # Pillow opens one frame at a time, so the memory doesn't grow with their number.
             animation.save(

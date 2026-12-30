@@ -30,15 +30,14 @@ class ResizedBackground:
     webp_by_width: dict[int, bytes]
 
 
-async def change(content: bytes, uploader: Uploader, *, keep_animation: bool) -> str:
+async def change(content: bytes, uploader: Uploader) -> str:
     """
-    Makes a picture the background of the player's profile, and returns the upload's id. Without `keep_animation`, only
-    the first frame of a GIF is used. Raises `pictures.RefusedPicture` if it can't be used, and `Busy` and `NotStored` if
-    it's worth trying again.
+    Makes a picture the background of the player's profile, and returns the upload's id. GIFs stay animated. Raises
+    `pictures.RefusedPicture` if it can't be used, and `Busy` and `NotStored` if it's worth trying again.
     """
 
     def resize(image: Image.Image) -> ResizedBackground:
-        animation = pictures.animated_webp(content) if keep_animation else None
+        animation = pictures.animated_webp(content)
         if animation is None:
             return ResizedBackground(BackgroundType.IMAGE, backgrounds.resize(image))
         # Animations keep their size. Nearly all are smaller than both widths.

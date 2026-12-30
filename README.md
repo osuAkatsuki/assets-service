@@ -21,20 +21,19 @@ everything of `a.akatsuki.gg` in Cloudflare's dashboard (Caching → Configurati
 
 Only our own services can do this, with the `X-Api-Key` header. They check that the player may do it.
 
-`PUT` makes a picture the new one, and answers with its `upload_id`, a UUID. `DELETE` removes it.
+- `/api/v1/users/<id>/avatar`
+- `/api/v1/users/<id>/profile-background`
+- `/api/v1/clans/<id>/icon`
+- `/api/v1/clans/<id>/background`
 
-| Address | |
-|---|---|
-| `/api/v1/users/<id>/avatar` | Removing it also deletes the files of those the player had before. |
-| `/api/v1/users/<id>/profile-background` | The same |
-| `/api/v1/clans/<id>/icon`, `/api/v1/clans/<id>/background` | Removing it only deletes the files of the one that the clan shows. |
+`PUT` makes a picture the new one, and answers with its `upload_id`, a UUID. `DELETE` removes it, and also deletes the files
+of those that were there before.
 
 | Form field | |
 |---|---|
-| `file` | A PNG, JPEG, GIF or WebP of at most 10 MB, 4096 pixels on each side and 12 megapixels |
+| `file` | A PNG, JPEG, GIF or WebP of at most 10 MB, 4096 pixels on each side and 12 megapixels. Only profile backgrounds stay animated, with at most 2000 frames and 200 megapixels altogether. Everywhere else, the first frame is used. |
 | `ip_address`, `user_agent` | What the player sent it with. They're kept for reports of abuse. |
 | `uploaded_by_user_id` | Only for clans |
-| `keep_animation` | Only for profile backgrounds. `true` keeps a GIF animated, with at most 2000 frames and 200 megapixels altogether. Everywhere else, only the first frame is used. |
 
 | Answer | `code` | |
 |---|---|---|

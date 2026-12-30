@@ -1,9 +1,7 @@
 import logging
-from typing import Annotated
 
 from fastapi import APIRouter
 from fastapi import Depends
-from fastapi import Form
 from fastapi import Header
 from fastapi import Response
 from fastapi import UploadFile
@@ -61,7 +59,6 @@ async def change_profile_background(
     user_id: PathId,
     ip_address: IPAddress,
     file: UploadFile,
-    keep_animation: Annotated[bool, Form()] = False,
     user_agent: UserAgent = "",
 ) -> Response:
     """The caller has to check that it's the player who sent it, and that they may have a background."""
@@ -69,7 +66,6 @@ async def change_profile_background(
         app.usecases.profile_backgrounds.change(
             await file.read(pictures.MAX_BYTES + 1),
             Uploader(user_id, str(ip_address), user_agent),
-            keep_animation=keep_animation,
         ),
     )
 

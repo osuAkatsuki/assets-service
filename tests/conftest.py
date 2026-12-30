@@ -193,10 +193,7 @@ class Database:
     async def connection(self) -> AsyncIterator[Database]:
         yield self
 
-    async def fetch_val(self, query: str, values: dict[str, Any]) -> int | str | None:
-        if "FROM clans" in query:
-            clan = self.clans.get(values["clan_id"], {})
-            return clan.get(_clan_column(query))
+    async def fetch_val(self, query: str, values: dict[str, Any]) -> int:
         name = values["name"]
         if "RELEASE_LOCK" in query:
             self.locked.remove(name)
@@ -230,6 +227,13 @@ class Database:
                 if values["first_id"]
                 <= upload["uploaded_by_user_id"]
                 <= values["last_id"]
+            ]
+        if "clan_id = " in query:
+            return [
+                upload
+                for upload in self.uploads
+                if (upload["clan_id"], upload["type"])
+                == (values["clan_id"], values["type"])
             ]
         return [
             upload

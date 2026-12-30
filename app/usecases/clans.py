@@ -34,6 +34,7 @@ async def change_icon(clan_id: int, content: bytes, uploader: Uploader) -> str:
         content,
         uploader,
         _resize_icon,
+        clan_id,
     )
     await store_files(upload.id, content, upload.original_format, webp_by_size)
     async with app.clients.database.transaction():
@@ -55,6 +56,7 @@ async def change_background(clan_id: int, content: bytes, uploader: Uploader) ->
         content,
         uploader,
         backgrounds.resize,
+        clan_id,
     )
     await store_files(upload.id, content, upload.original_format, webp_by_width)
     async with app.clients.database.transaction():
@@ -75,30 +77,23 @@ def _resize_icon(image: Image.Image) -> dict[int, bytes]:
 
 async def remove_icon(clan_id: int) -> bool:
     """
-    Takes the clan's icon down. Returns False if it's worth trying again. The clan refers to the upload until its files are
-    gone, so that trying again finds them.
+    Also takes down the icons that the clan had before, whose addresses somebody may still have. Returns False if it's
+    worth trying again.
     """
-    upload_id = await clans.fetch_icon_upload_id(clan_id)
-    if upload_id is None:
-        return True
-    if not (
-        await delete_public_files([upload_id], ICON_SIZES)
-        and await clear_public_files_from_cache([upload_id])
-    ):
-        return False
+    upload_ids = await uploads.fetch_ids_of_clan(clan_id, UploadType.CLAN_ICON)
+    # First, so that the clan never shows an icon whose files are gone.
     await clans.set_icon_upload_id(clan_id, None)
-    return True
+    return await delete_public_files(
+        upload_ids,
+        ICON_SIZES,
+    ) and await clear_public_files_from_cache(upload_ids)
 
 
 async def remove_background(clan_id: int) -> bool:
     """Like `remove_icon`."""
-    upload_id = await clans.fetch_background_upload_id(clan_id)
-    if upload_id is None:
-        return True
-    if not (
-        await delete_public_files([upload_id], backgrounds.WIDTHS)
-        and await clear_public_files_from_cache([upload_id])
-    ):
-        return False
+    upload_ids = await uploads.fetch_ids_of_clan(clan_id, UploadType.CLAN_BACKGROUND)
     await clans.set_background_upload_id(clan_id, None)
-    return True
+    return await delete_public_files(
+        upload_ids,
+        backgrounds.WIDTHS,
+    ) and await clear_public_files_from_cache(upload_ids)

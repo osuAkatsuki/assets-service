@@ -53,6 +53,7 @@ async def open_picture(
     content: bytes,
     uploader: Uploader,
     resize: Callable[[Image.Image], Resized],
+    clan_id: int | None = None,
 ) -> tuple[Upload, Resized]:
     """Raises `pictures.RefusedPicture` if it can't be used, and `Busy` if there are too many at the moment."""
     try:
@@ -66,6 +67,7 @@ async def open_picture(
             content,
             uploader,
             resize,
+            clan_id,
         )
     finally:
         _opening.release()
@@ -76,12 +78,14 @@ def _open_picture(
     content: bytes,
     uploader: Uploader,
     resize: Callable[[Image.Image], Resized],
+    clan_id: int | None = None,
 ) -> tuple[Upload, Resized]:
     picture = pictures.read(content)
     upload = Upload(
         id=str(uuid.uuid4()),
         type=upload_type,
         uploaded_by_user_id=uploader.user_id,
+        clan_id=clan_id,
         ip_address=uploader.ip_address,
         user_agent=uploader.user_agent[:MAX_USER_AGENT_LENGTH],
         original_sha256=hashlib.sha256(content).hexdigest(),

@@ -126,6 +126,7 @@ def test_pictures_are_stored_in_all_sizes_and_recorded(
     (row,) = database.uploads
     assert (row["id"], row["type"]) == (upload_id, type)
     assert (row["uploaded_by_user_id"], row["ip_address"]) == (PLAYER, "2001:db8::1")
+    assert row["clan_id"] == (CLAN if "/clans/" in address else None)
 
 
 def test_each_picture_is_shown_where_it_belongs(
@@ -158,27 +159,20 @@ def test_backgrounds_never_get_bigger(
 
 
 @pytest.mark.parametrize(
-    ("keep_animation", "frames", "type"),
-    [("true", 5, 3), ("false", 1, 1)],
+    ("address", "frames"),
+    [(PROFILE_BACKGROUND, 5), (CLAN_BACKGROUND, 1), (ICON, 1)],
 )
-def test_gifs_only_stay_animated_if_the_caller_says_so(
+def test_only_profile_backgrounds_stay_animated(
     client: TestClient,
     upload_storage: UploadStorage,
     database: Database,
-    keep_animation: str,
+    address: str,
     frames: int,
-    type: int,
 ) -> None:
-    response = upload(
-        client,
-        PROFILE_BACKGROUND,
-        gif((40, 20), 5),
-        keep_animation=keep_animation,
-    )
+    response = upload(client, address, gif((40, 40), 5))
     for file in public_files(upload_storage, response.json()["upload_id"]).values():
         with Image.open(io.BytesIO(file)) as webp:
-            assert (webp.format, webp.size, webp.n_frames) == ("WEBP", (40, 20), frames)
-    assert database.profile_backgrounds[PLAYER]["type"] == type
+            assert (webp.format, webp.size, webp.n_frames) == ("WEBP", (40, 40), frames)
 
 
 def test_animations_keep_their_timing(
@@ -190,7 +184,6 @@ def test_animations_keep_their_timing(
         client,
         PROFILE_BACKGROUND,
         gif((40, 20), 4, duration=[50, 200, 0, 1000]),
-        keep_animation="true",
     )
     files = public_files(upload_storage, response.json()["upload_id"])
     durations = []
@@ -209,9 +202,12 @@ def test_what_is_not_animated_stays_a_picture(
     database: Database,
     content: bytes,
 ) -> None:
-    response = upload(client, PROFILE_BACKGROUND, content, keep_animation="true")
+    response = upload(client, PROFILE_BACKGROUND, content)
     assert response.status_code == 200
     assert database.profile_backgrounds[PLAYER]["type"] == 1
+
+    upload(client, PROFILE_BACKGROUND, gif((40, 20), 2))
+    assert database.profile_backgrounds[PLAYER]["type"] == 3
 
 
 @pytest.mark.parametrize(
@@ -221,8 +217,10 @@ def test_what_is_not_animated_stays_a_picture(
         gif((2000, 2000), 51),
         # Its first frame is fine, and the others would take gigabytes.
         gif_with_a_later_frame_of((8000, 8000)),
+        # Small enough for Pillow, but a file can have a thousand of them.
+        gif_with_a_later_frame_of((3000, 3000)),
     ],
-    ids=["too many frames", "too many pixels", "a huge later frame"],
+    ids=["too many frames", "too many pixels", "a huge later frame", "a growing one"],
 )
 def test_huge_animations_are_refused(
     client: TestClient,
@@ -230,7 +228,7 @@ def test_huge_animations_are_refused(
     database: Database,
     content: bytes,
 ) -> None:
-    response = upload(client, PROFILE_BACKGROUND, content, keep_animation="true")
+    response = upload(client, PROFILE_BACKGROUND, content)
     assert (response.status_code, response.json()) == (422, {"code": "too_big"})
     assert (upload_storage.files, database.profile_backgrounds) == ({}, {})
 
@@ -272,26 +270,43 @@ def test_only_our_own_services_can_change_and_remove(
 
 
 @pytest.mark.parametrize("address", [ICON, CLAN_BACKGROUND])
-def test_removing_a_clans_picture_can_be_tried_again(
+def test_removing_a_clans_picture_takes_all_of_its_kind_down(
     client: TestClient,
     upload_storage: UploadStorage,
     database: Database,
     cloudflare: Cloudflare,
     address: str,
 ) -> None:
-    upload_id = upload(client, address, picture((30, 30))).json()["upload_id"]
+    old, new = (
+        upload(client, address, picture((30, 30))).json()["upload_id"] for _ in range(2)
+    )
+    database.clans[8] = {}
+    others = upload(client, address.replace("/7/", "/8/"), picture((30, 30))).json()
+
+    # Another try after a failure finds them, although the clan doesn't show one anymore.
     cloudflare.refused_kind = "prefixes"
     assert client.delete(address, headers=AUTHORIZATION).status_code == 503
-    assert upload_id in database.clans[CLAN].values()
-
-    cloudflare.refused_kind = None
-    for _ in range(2):
-        assert client.delete(address, headers=AUTHORIZATION).status_code == 204
     assert set(database.clans[CLAN].values()) == {None}
-    assert set(upload_storage.files) == {f"originals/{upload_id}"}
-    assert cloudflare.cleared == [
-        ("prefixes", f"media.akatsuki.gg/uploads/{upload_id}/"),
-    ]
+    cloudflare.refused_kind = None
+    assert client.delete(address, headers=AUTHORIZATION).status_code == 204
+
+    assert not public_files(upload_storage, old)
+    assert not public_files(upload_storage, new)
+    assert public_files(upload_storage, others["upload_id"])
+    assert {f"originals/{old}", f"originals/{new}"} < set(upload_storage.files)
+    assert {address for _, address in cloudflare.cleared} == {
+        f"media.akatsuki.gg/uploads/{upload_id}/" for upload_id in (old, new)
+    }
+
+
+@pytest.mark.parametrize("address", [PROFILE_BACKGROUND, ICON, CLAN_BACKGROUND])
+def test_removing_what_is_not_there_is_fine(
+    client: TestClient,
+    upload_storage: UploadStorage,
+    database: Database,
+    address: str,
+) -> None:
+    assert client.delete(address, headers=AUTHORIZATION).status_code == 204
 
 
 def test_removing_a_profile_background_takes_all_of_the_players_down(
