@@ -30,19 +30,11 @@ async def change(content: bytes, uploader: Uploader) -> str:
     `pictures.RefusedPicture` if it can't be used, `Busy`, `AlreadyLocked` and `NotStored` if it's worth
     trying again, and `UserNotFound`.
     """
-
-    def resize(image: Image.Image) -> dict[int, bytes]:
-        animation = pictures.animated_webp(content)
-        if animation is None:
-            return backgrounds.resize(image)
-        # Animations keep their size. Nearly all are smaller than both widths.
-        return dict.fromkeys(backgrounds.WIDTHS, animation)
-
     upload, webp_by_width = await open_picture(
         UploadType.PROFILE_BACKGROUND,
         content,
         uploader,
-        resize,
+        lambda image: resize(content, image),
     )
     async with only_one(lock_name(uploader.user_id)):
         await store_files(upload.id, content, upload.original_format, webp_by_width)
@@ -59,6 +51,14 @@ async def change(content: bytes, uploader: Uploader) -> str:
         extra={"upload_id": upload.id, "user_id": uploader.user_id},
     )
     return upload.id
+
+
+def resize(content: bytes, image: Image.Image) -> dict[int, bytes]:
+    animation = pictures.animated_webp(content)
+    if animation is None:
+        return backgrounds.resize(image)
+    # Animations keep their size. Nearly all are smaller than both widths.
+    return dict.fromkeys(backgrounds.WIDTHS, animation)
 
 
 def lock_name(user_id: int) -> str:

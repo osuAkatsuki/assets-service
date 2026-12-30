@@ -34,7 +34,7 @@ async def change_icon(clan_id: int, content: bytes, uploader: Uploader) -> str:
         UploadType.CLAN_ICON,
         content,
         uploader,
-        _resize_icon,
+        resize_icon,
         clan_id,
     )
     async with only_one(icon_lock_name(clan_id)):
@@ -74,7 +74,7 @@ async def change_background(clan_id: int, content: bytes, uploader: Uploader) ->
     return upload.id
 
 
-def _resize_icon(image: Image.Image) -> dict[int, bytes]:
+def resize_icon(image: Image.Image) -> dict[int, bytes]:
     return {size: pictures.square_webp(image, size) for size in ICON_SIZES}
 
 
