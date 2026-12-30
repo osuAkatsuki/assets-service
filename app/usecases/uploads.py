@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-import secrets
+import uuid
 from dataclasses import dataclass
 
 from app import pictures
@@ -52,13 +52,12 @@ async def store(upload_type: UploadType, content: bytes, uploader: Uploader) -> 
         )
 
     upload = Upload(
-        # 16 characters, and 32 for the name
-        id=secrets.token_urlsafe(12),
+        id=str(uuid.uuid4()),
         type=upload_type,
         uploaded_by_user_id=uploader.user_id,
         ip_address=uploader.ip_address,
         user_agent=uploader.user_agent[:MAX_USER_AGENT_LENGTH],
-        original_name=secrets.token_urlsafe(24),
+        original_name=str(uuid.uuid4()),
         original_sha256=hashlib.sha256(content).hexdigest(),
         original_format=picture.format,
         original_bytes=len(content),

@@ -18,7 +18,7 @@ For performance reasons, eventually this should likely be redesigned to proxy to
 
 ## Uploads
 
-`POST /api/v1/uploads` stores a picture that a player uploaded, and answers with the upload's `id`. Only our own services
+`POST /api/v1/uploads` stores a picture that a player uploaded, and answers with the upload's `id`, a UUID. Only our own services
 can call it, with the `X-Api-Key` header. They check whether the player may upload it, and save the `id` where it's shown.
 
 | Form field | |
