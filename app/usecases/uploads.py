@@ -6,13 +6,14 @@ import logging
 import uuid
 from dataclasses import dataclass
 
+import settings
 from app import pictures
 from app.adapters import r2
 from app.repositories import uploads
 from app.repositories.uploads import Upload
 from app.repositories.uploads import UploadType
 
-# How big the pictures are that players get, by the longest side in pixels.
+# How big the squares are that players get, in pixels. Smaller pictures don't get bigger.
 SIZES = {
     # For lists, and for pages about a single player
     UploadType.AVATAR: (136, 256),
@@ -57,7 +58,6 @@ async def store(upload_type: UploadType, content: bytes, uploader: Uploader) -> 
         uploaded_by_user_id=uploader.user_id,
         ip_address=uploader.ip_address,
         user_agent=uploader.user_agent[:MAX_USER_AGENT_LENGTH],
-        original_name=str(uuid.uuid4()),
         original_sha256=hashlib.sha256(content).hexdigest(),
         original_format=picture.format,
         original_bytes=len(content),
@@ -66,13 +66,15 @@ async def store(upload_type: UploadType, content: bytes, uploader: Uploader) -> 
     )
     stored = await asyncio.gather(
         r2.put(
-            f"originals/{upload.original_name}",
+            settings.R2_ORIGINALS_BUCKET_NAME,
+            upload.id,
             content,
             f"image/{picture.format}",
             KEEP_NOWHERE,
         ),
         *(
             r2.put(
+                settings.R2_BUCKET_NAME,
                 f"uploads/{upload.id}/{size}.webp",
                 webp,
                 pictures.WEBP_CONTENT_TYPE,
@@ -102,4 +104,4 @@ def _read_and_resize(
     sizes: tuple[int, ...],
 ) -> tuple[pictures.Picture, dict[int, bytes]]:
     picture = pictures.read(content)
-    return picture, {size: pictures.webp_within(picture.image, size) for size in sizes}
+    return picture, {size: pictures.square_webp(picture.image, size) for size in sizes}

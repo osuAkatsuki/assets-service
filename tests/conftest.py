@@ -21,6 +21,7 @@ for name in (
     "R2_SECRET_ACCESS_KEY",
     "R2_ENDPOINT_URL",
     "R2_BUCKET_NAME",
+    "R2_ORIGINALS_BUCKET_NAME",
     "DB_USER",
     "DB_PASS",
     "DB_HOST",
@@ -29,6 +30,8 @@ for name in (
     os.environ[name] = "test"
 os.environ["APP_PORT"] = "80"
 os.environ["DB_PORT"] = "3306"
+os.environ["R2_BUCKET_NAME"] = "public"
+os.environ["R2_ORIGINALS_BUCKET_NAME"] = "originals"
 os.environ["DEFAULT_AVATAR_FILENAME"] = "default.png"
 
 import app.api.v1.responses
@@ -93,24 +96,24 @@ def storage(monkeypatch: pytest.MonkeyPatch) -> Storage:
     return storage
 
 
-class PublicStorage:
-    """Takes files like R2."""
+class UploadStorage:
+    """Takes files like R2, and keeps them as `<bucket>/<key>`."""
 
     def __init__(self) -> None:
         self.files: dict[str, dict[str, object]] = {}
-        self.refused_prefix: str | None = None
+        self.refused_bucket: str | None = None
 
     async def put_object(self, *, Bucket: str, Key: str, **file: object) -> None:
-        if self.refused_prefix is not None and Key.startswith(self.refused_prefix):
+        if Bucket == self.refused_bucket:
             raise _refusal(botocore.exceptions.ClientError, 500)
-        self.files[Key] = file
+        self.files[f"{Bucket}/{Key}"] = file
 
 
 @pytest.fixture
-def public_storage(monkeypatch: pytest.MonkeyPatch) -> PublicStorage:
-    public_storage = PublicStorage()
-    monkeypatch.setattr(app.clients, "r2_client", public_storage, raising=False)
-    return public_storage
+def upload_storage(monkeypatch: pytest.MonkeyPatch) -> UploadStorage:
+    upload_storage = UploadStorage()
+    monkeypatch.setattr(app.clients, "r2_client", upload_storage, raising=False)
+    return upload_storage
 
 
 @pytest.fixture

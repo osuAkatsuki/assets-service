@@ -13,7 +13,7 @@ from PIL import Image
 from PIL import ImageCms
 
 from app import pictures
-from tests.conftest import PublicStorage
+from tests.conftest import UploadStorage
 
 TURNED_RIGHT = 6
 SRGB_PROFILE = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
@@ -60,7 +60,7 @@ def upload(
 
 def test_an_upload_is_stored_in_all_sizes_and_recorded(
     client: TestClient,
-    public_storage: PublicStorage,
+    upload_storage: UploadStorage,
     database: mock.Mock,
 ) -> None:
     content = picture((1000, 500), "JPEG")
@@ -68,17 +68,16 @@ def test_an_upload_is_stored_in_all_sizes_and_recorded(
     assert response.status_code == 201
     upload_id = response.json()["id"]
 
-    for name, size in (("136", (136, 68)), ("256", (256, 128))):
-        file = public_storage.files[f"uploads/{upload_id}/{name}.webp"]
+    for size in (136, 256):
+        file = upload_storage.files[f"public/uploads/{upload_id}/{size}.webp"]
         with Image.open(io.BytesIO(file["Body"])) as resized:
-            assert (resized.format, resized.size) == ("WEBP", size)
+            assert (resized.format, resized.size) == ("WEBP", (size, size))
         assert file["ContentType"] == "image/webp"
         assert "immutable" in file["CacheControl"]
 
     row = database.execute.await_args.kwargs["values"]
-    assert public_storage.files[f"originals/{row['original_name']}"]["Body"] == content
-    assert len(public_storage.files) == 3
-    del row["original_name"]
+    assert upload_storage.files[f"originals/{upload_id}"]["Body"] == content
+    assert len(upload_storage.files) == 3
     assert row == {
         "id": upload_id,
         "type": "avatar",
@@ -93,19 +92,9 @@ def test_an_upload_is_stored_in_all_sizes_and_recorded(
     }
 
 
-def test_the_address_of_the_original_is_not_told(
-    client: TestClient,
-    public_storage: PublicStorage,
-    database: mock.Mock,
-) -> None:
-    response = upload(client, picture((10, 10)))
-    original_name = database.execute.await_args.kwargs["values"]["original_name"]
-    assert original_name not in response.text
-
-
 def test_the_same_picture_twice_is_two_uploads(
     client: TestClient,
-    public_storage: PublicStorage,
+    upload_storage: UploadStorage,
     database: mock.Mock,
 ) -> None:
     content = picture((10, 10))
@@ -116,18 +105,18 @@ def test_the_same_picture_twice_is_two_uploads(
 
 def public_size(
     client: TestClient,
-    public_storage: PublicStorage,
+    upload_storage: UploadStorage,
     content: bytes,
 ) -> Image.Image:
     response = upload(client, content)
     assert response.status_code == 201
-    file = public_storage.files[f"uploads/{response.json()['id']}/256.webp"]
+    file = upload_storage.files[f"public/uploads/{response.json()['id']}/256.webp"]
     return Image.open(io.BytesIO(file["Body"]))
 
 
 def test_public_sizes_are_upright(
     client: TestClient,
-    public_storage: PublicStorage,
+    upload_storage: UploadStorage,
     database: mock.Mock,
 ) -> None:
     # The width is a text, which Pillow's own function for turning photos fails on.
@@ -140,13 +129,62 @@ def test_public_sizes_are_upright(
         *(ExifTags.Base.Orientation, number, 1, TURNED_RIGHT),
         0,
     )
-    photo = picture((200, 100), "JPEG", exif=exif)
-    assert public_size(client, public_storage, photo).size == (100, 200)
+    left_is_blue = Image.new("RGB", (100, 100), "red")
+    left_is_blue.paste("blue", (0, 0, 50, 100))
+    photo = io.BytesIO()
+    left_is_blue.save(photo, "JPEG", exif=exif)
+    public = public_size(client, upload_storage, photo.getvalue()).convert("RGB")
+    top, bottom = public.getpixel((50, 10)), public.getpixel((50, 90))
+    assert top[2] > 200 > 50 > top[0]
+    assert bottom[0] > 200 > 50 > bottom[2]
+
+
+@pytest.mark.parametrize(
+    ("size", "side"),
+    [((71, 78), 71), ((300, 100), 100), ((1000, 500), 256), ((4096, 1), 1)],
+)
+def test_public_sizes_are_the_middle_of_the_picture(
+    client: TestClient,
+    upload_storage: UploadStorage,
+    database: mock.Mock,
+    size: tuple[int, int],
+    side: int,
+) -> None:
+    middle = Image.new("RGB", size, "blue")
+    shorter = min(size)
+    left, top = (size[0] - shorter) // 2, (size[1] - shorter) // 2
+    middle.paste("red", (left, top, left + shorter, top + shorter))
+    content = io.BytesIO()
+    middle.save(content, "PNG")
+    public = public_size(client, upload_storage, content.getvalue()).convert("RGB")
+    assert public.size == (side, side)
+    # Nothing of the blue edges
+    assert public.getchannel("R").getextrema()[0] > 240
+
+
+def test_pixel_art_stays_exact(
+    client: TestClient,
+    upload_storage: UploadStorage,
+    database: mock.Mock,
+) -> None:
+    art = Image.new("RGBA", (64, 64))
+    for x in range(0, 64, 4):
+        for y in range(0, 64, 4):
+            colour = ("orange", "black", "white", (0, 0, 0, 0))[(x * y + x) // 4 % 4]
+            art.paste(colour, (x, y, x + 4, y + 4))
+    content = io.BytesIO()
+    art.save(content, "PNG")
+    public = public_size(client, upload_storage, content.getvalue()).convert("RGBA")
+    empty = Image.new("RGBA", art.size)
+    assert (
+        Image.alpha_composite(empty, public).tobytes()
+        == Image.alpha_composite(empty, art).tobytes()
+    )
 
 
 def test_public_sizes_have_nothing_else_from_the_file(
     client: TestClient,
-    public_storage: PublicStorage,
+    upload_storage: UploadStorage,
     database: mock.Mock,
 ) -> None:
     exif = Image.Exif()
@@ -157,10 +195,10 @@ def test_public_sizes_have_nothing_else_from_the_file(
         picture((200, 100), "JPEG", icc_profile=SRGB_PROFILE + b"SECRET"),
     ):
         assert b"SECRET" in photo
-        public = public_size(client, public_storage, photo)
+        public = public_size(client, upload_storage, photo)
         assert not {"exif", "icc_profile", "xmp"} & public.info.keys()
-    for name, file in public_storage.files.items():
-        if name.startswith("uploads/"):
+    for name, file in upload_storage.files.items():
+        if name.startswith("public/"):
             assert b"SECRET" not in file["Body"]
 
 
@@ -178,14 +216,14 @@ def test_public_sizes_have_nothing_else_from_the_file(
 )
 def test_colours_stay_the_same(
     client: TestClient,
-    public_storage: PublicStorage,
+    upload_storage: UploadStorage,
     database: mock.Mock,
     image: Image.Image,
     colour: tuple[int, ...],
 ) -> None:
     content = io.BytesIO()
     image.save(content, "PNG")
-    public = public_size(client, public_storage, content.getvalue())
+    public = public_size(client, upload_storage, content.getvalue())
     shown = public.getpixel((25, 25))
     assert len(shown) == len(colour)
     assert all(abs(is_ - was) <= 4 for is_, was in zip(shown, colour, strict=True))
@@ -193,7 +231,7 @@ def test_colours_stay_the_same(
 
 def test_missing_user_agents_are_fine(
     client: TestClient,
-    public_storage: PublicStorage,
+    upload_storage: UploadStorage,
     database: mock.Mock,
 ) -> None:
     assert upload(client, picture((10, 10)), user_agent="").status_code == 201
@@ -211,12 +249,12 @@ def test_missing_user_agents_are_fine(
 )
 def test_uploaders_that_the_table_cannot_have_are_refused_first(
     client: TestClient,
-    public_storage: PublicStorage,
+    upload_storage: UploadStorage,
     database: mock.Mock,
     change: dict[str, str],
 ) -> None:
     assert upload(client, picture((10, 10)), **change).status_code == 422
-    assert not public_storage.files
+    assert not upload_storage.files
 
 
 def photo_with_a_second_picture() -> bytes:
@@ -232,13 +270,13 @@ def photo_with_a_second_picture() -> bytes:
 
 def test_photos_with_several_pictures_are_jpegs(
     client: TestClient,
-    public_storage: PublicStorage,
+    upload_storage: UploadStorage,
     database: mock.Mock,
 ) -> None:
     assert upload(client, photo_with_a_second_picture()).status_code == 201
     row = database.execute.await_args.kwargs["values"]
     assert row["original_format"] == "jpeg"
-    original = public_storage.files[f"originals/{row['original_name']}"]
+    original = upload_storage.files[f"originals/{row['id']}"]
     assert original["ContentType"] == "image/jpeg"
 
 
@@ -277,25 +315,25 @@ def test_photos_with_several_pictures_are_jpegs(
 )
 def test_files_that_cannot_be_used_are_refused(
     client: TestClient,
-    public_storage: PublicStorage,
+    upload_storage: UploadStorage,
     database: mock.Mock,
     content: bytes,
     code: str,
 ) -> None:
     response = upload(client, content)
     assert (response.status_code, response.json()) == (422, {"code": code})
-    assert not public_storage.files
+    assert not upload_storage.files
     database.execute.assert_not_awaited()
 
 
-@pytest.mark.parametrize("prefix", ["uploads/", "originals/"])
+@pytest.mark.parametrize("bucket", ["public", "originals"])
 def test_an_upload_is_only_recorded_with_all_its_files(
     client: TestClient,
-    public_storage: PublicStorage,
+    upload_storage: UploadStorage,
     database: mock.Mock,
-    prefix: str,
+    bucket: str,
 ) -> None:
-    public_storage.refused_prefix = prefix
+    upload_storage.refused_bucket = bucket
     response = upload(client, picture((10, 10)))
     assert (response.status_code, response.json()) == (
         503,
@@ -306,9 +344,9 @@ def test_an_upload_is_only_recorded_with_all_its_files(
 
 def test_only_our_services_can_upload(
     client: TestClient,
-    public_storage: PublicStorage,
+    upload_storage: UploadStorage,
     database: mock.Mock,
 ) -> None:
     response = upload(client, picture((10, 10)), api_key="wrong")
     assert response.status_code == 401
-    assert not public_storage.files
+    assert not upload_storage.files

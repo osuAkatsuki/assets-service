@@ -34,7 +34,7 @@ A picture that can't be used is answered with 422 and the `code` `too_big` or `n
 Every upload has a row in the `uploads` table of [mysql-database](https://github.com/osuAkatsuki/mysql-database), and these
 files in Cloudflare R2:
 
-| File | |
-|---|---|
-| `uploads/<id>/136.webp`, `uploads/<id>/256.webp` | What players get, by the longest side in pixels. They never change, so they can be kept forever. |
-| `originals/<original_name>` | The file as it was sent, for reports of abuse. It can tell where a photo was taken, so never show its name to players. |
+| Bucket | File | |
+|---|---|---|
+| `R2_BUCKET_NAME` | `uploads/<id>/136.webp`, `uploads/<id>/256.webp` | What players get: the middle of the picture, as a square of at most that many pixels. They never change, so they can be kept forever. |
+| `R2_ORIGINALS_BUCKET_NAME` | `<id>` | The file as it was sent, only for reports of abuse. It can tell where a photo was taken, so this bucket must never be public. |

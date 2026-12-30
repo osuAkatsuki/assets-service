@@ -6,10 +6,10 @@ import aiohttp
 import botocore.exceptions
 
 import app.clients
-import settings
 
 
 async def put(
+    bucket: str,
     key: str,
     content: bytes,
     content_type: str,
@@ -18,7 +18,7 @@ async def put(
     """Returns whether the file was stored."""
     try:
         await app.clients.r2_client.put_object(
-            Bucket=settings.R2_BUCKET_NAME,
+            Bucket=bucket,
             Key=key,
             Body=content,
             ContentType=content_type,
