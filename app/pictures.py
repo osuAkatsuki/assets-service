@@ -8,6 +8,7 @@ from enum import Enum
 from PIL import ExifTags
 from PIL import Image
 from PIL import ImageCms
+from PIL import ImageSequence
 
 # Players upload the pictures, so Pillow's decoders for rarer formats stay out of reach.
 FORMATS = ("PNG", "JPEG", "GIF", "WEBP")
@@ -18,9 +19,15 @@ WEBP_CONTENT_TYPE = "image/webp"
 MAX_BYTES = 10 * 1024 * 1024
 MAX_SIDE = 4096
 MAX_PIXELS = 12_000_000
+# Of all frames together. Every frame is as big as the picture.
+MAX_ANIMATION_PIXELS = 200_000_000
+MAX_ANIMATION_FRAMES = 2000
 # Far above what programs write, which is about 10. Each scan goes over the whole picture.
 MAX_JPEG_SCANS = 64
 JPEG_SCAN_MARKER = b"\xff\xda"
+
+# Pillow refuses twice this, also for later frames of a GIF, which can be bigger than the file says at first.
+Image.MAX_IMAGE_PIXELS = MAX_PIXELS
 
 # What Pillow raises for broken files
 UNREADABLE = (
@@ -170,6 +177,60 @@ def square_png(image: Image.Image, max_side: int) -> bytes:
     content = io.BytesIO()
     _middle(image, max_side).save(content, "PNG")
     return content.getvalue()
+
+
+def webp_of_width(image: Image.Image, max_width: int) -> bytes:
+    """Returns the whole picture as a WebP. It never gets bigger."""
+    if image.width > max_width:
+        height = max(1, round(image.height * max_width / image.width))
+        image = image.resize(
+            (max_width, height),
+            Image.Resampling.LANCZOS,
+            reducing_gap=2,
+        )
+    return _webp(image, lossless=False)
+
+
+def animated_webp(content: bytes) -> bytes | None:
+    """
+    Returns a GIF as a WebP of the same size, or None if it isn't an animated GIF. Raises `RefusedPicture` if it can't be
+    used. The file has to be one that `read` accepts.
+    """
+    try:
+        with Image.open(io.BytesIO(content)) as animation:
+            if animation.format != "GIF" or not animation.is_animated:
+                return None
+            if (
+                animation.n_frames > MAX_ANIMATION_FRAMES
+                or animation.n_frames * animation.width * animation.height
+                > MAX_ANIMATION_PIXELS
+            ):
+                raise RefusedPicture(Refusal.TOO_BIG)
+            # Without them, Pillow would show every frame for as long as the first.
+            durations = [
+                _shown_for(frame.info.get("duration", 0))
+                for frame in ImageSequence.Iterator(animation)
+            ]
+            webp = io.BytesIO()
+            # Pillow opens one frame at a time, so the memory doesn't grow with their number.
+            animation.save(
+                webp,
+                "WEBP",
+                save_all=True,
+                duration=durations,
+                quality=75,
+                method=2,
+            )
+            return webp.getvalue()
+    except Image.DecompressionBombError as exc:
+        raise RefusedPicture(Refusal.TOO_BIG) from exc
+    except UNREADABLE as exc:
+        raise RefusedPicture(Refusal.NOT_A_PICTURE) from exc
+
+
+def _shown_for(duration: int) -> int:
+    """How long browsers show a frame of a GIF, in milliseconds. Many files say 0, which would be too fast to see."""
+    return duration if duration > 10 else 100
 
 
 def _middle(image: Image.Image, max_side: int) -> Image.Image:

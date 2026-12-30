@@ -178,18 +178,25 @@ def cloudflare(monkeypatch: pytest.MonkeyPatch) -> Cloudflare:
 
 
 class Database:
-    """Knows the queries about avatars, and forgets what a failed transaction did."""
+    """Knows the queries about uploads, and forgets what a failed transaction did."""
 
     def __init__(self) -> None:
         self.uploads: list[dict[str, Any]] = []
         self.avatar_upload_ids: dict[int, str | None] = {1001: None}
+        self.profile_backgrounds: dict[int, dict[str, Any]] = {}
+        self.clans: dict[int, dict[str, str | None]] = {
+            7: {"icon_upload_id": None, "background_upload_id": None},
+        }
         self.locked: set[str] = set()
 
     @contextlib.asynccontextmanager
     async def connection(self) -> AsyncIterator[Database]:
         yield self
 
-    async def fetch_val(self, query: str, values: dict[str, Any]) -> int:
+    async def fetch_val(self, query: str, values: dict[str, Any]) -> int | str | None:
+        if "FROM clans" in query:
+            clan = self.clans.get(values["clan_id"], {})
+            return clan.get(_clan_column(query))
         name = values["name"]
         if "RELEASE_LOCK" in query:
             self.locked.remove(name)
@@ -235,11 +242,32 @@ class Database:
         if "INSERT INTO uploads" in query:
             self.uploads.append({"type": "avatar", **values})
             return 0
+        if "UPDATE clans" in query:
+            if values["clan_id"] not in self.clans:
+                return 0
+            self.clans[values["clan_id"]][_clan_column(query)] = values["upload_id"]
+            return 1
         user_id = values["user_id"]
+        if "INSERT INTO profile_backgrounds" in query:
+            self.profile_backgrounds[user_id] = {
+                "type": values["type"],
+                "upload_id": values["upload_id"],
+            }
+            return 0
+        if "DELETE FROM profile_backgrounds" in query:
+            self.profile_backgrounds.pop(user_id, None)
+            return 0
         if user_id not in self.avatar_upload_ids:
             return 0
         self.avatar_upload_ids[user_id] = values.get("upload_id")
         return 1
+
+
+def _clan_column(query: str) -> str:
+    (column,) = (
+        name for name in ("icon_upload_id", "background_upload_id") if name in query
+    )
+    return column
 
 
 @pytest.fixture

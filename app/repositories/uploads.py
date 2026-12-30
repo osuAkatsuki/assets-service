@@ -9,6 +9,9 @@ import app.clients
 
 class UploadType(str, Enum):
     AVATAR = "avatar"
+    PROFILE_BACKGROUND = "profile_background"
+    CLAN_ICON = "clan_icon"
+    CLAN_BACKGROUND = "clan_background"
 
 
 @dataclass(frozen=True)
