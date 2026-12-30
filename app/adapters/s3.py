@@ -64,6 +64,32 @@ async def download(
     )
 
 
+async def put(
+    file_name: str,
+    directory: str,
+    content: bytes,
+    content_type: str,
+) -> bool:
+    """Returns whether the file was stored."""
+    try:
+        await app.clients.s3_client.put_object(
+            Bucket=settings.AWS_S3_BUCKET_NAME,
+            Key=f"{directory}/{file_name}",
+            Body=content,
+            ContentType=content_type,
+        )
+    except (
+        botocore.exceptions.BotoCoreError,
+        botocore.exceptions.ClientError,
+        aiohttp.ClientError,
+        TimeoutError,
+    ) as exc:
+        logging.error("Failed to store a file in S3", exc_info=exc)
+        return False
+
+    return True
+
+
 async def delete(file_name: str, directory: str) -> bool:
     """Returns whether the file is gone, which includes that it never existed."""
     try:

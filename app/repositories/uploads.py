@@ -40,3 +40,15 @@ async def create(upload: Upload) -> None:
         """,
         values={**asdict(upload), "type": upload.type.value},
     )
+
+
+async def fetch_ids_of_user(user_id: int, upload_type: UploadType) -> list[str]:
+    rows = await app.clients.database.fetch_all(
+        query="""
+            SELECT id
+            FROM uploads
+            WHERE uploaded_by_user_id = :user_id AND type = :type
+        """,
+        values={"user_id": user_id, "type": upload_type.value},
+    )
+    return [row["id"] for row in rows]

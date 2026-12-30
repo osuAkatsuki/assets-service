@@ -15,7 +15,6 @@ import app.logging
 import settings
 from app.api.v1 import avatars as avatars_v1
 from app.api.v1 import profile_backgrounds as profile_backgrounds_v1
-from app.api.v1 import uploads as uploads_v1
 
 
 def create_database() -> Database:
@@ -26,7 +25,7 @@ def create_database() -> Database:
         port=settings.DB_PORT,
         database=settings.DB_NAME,
     )
-    # Without a minimum, it only connects once there's an upload. Pictures are served without the database.
+    # Without a minimum, it only connects once a player changes a picture. Pictures are served without the database.
     return Database(url, min_size=0, max_size=5, pool_recycle=60 * 60)
 
 
@@ -64,7 +63,6 @@ async def health():
 
 asgi_app.include_router(avatars_v1.router)
 asgi_app.include_router(profile_backgrounds_v1.router)
-asgi_app.include_router(uploads_v1.router)
 
 
 def main() -> int:

@@ -1,12 +1,20 @@
 import logging
+from typing import Annotated
 
 from fastapi import APIRouter
 from fastapi import Depends
+from fastapi import Form
 from fastapi import Header
+from fastapi import Path
 from fastapi import Response
+from fastapi import UploadFile
+from fastapi.responses import JSONResponse
+from pydantic import AfterValidator
+from pydantic import IPvAnyAddress
 
-import app.usecases.images
+import app.usecases.avatars
 import settings
+from app import pictures
 from app.api.authorization import AdminAuthorization
 from app.api.authorization import authorize_admin
 from app.api.v1.responses import KEEP_BUT_ASK
@@ -14,9 +22,15 @@ from app.api.v1.responses import picture_response
 from app.api.v1.responses import thumbnail_response
 from app.errors import Error
 from app.errors import ErrorCode
+from app.repositories.locks import AlreadyLocked
 from app.usecases.images import ImageType
+from app.usecases.uploads import Busy
+from app.usecases.uploads import NotStored
+from app.usecases.uploads import Uploader
 
 router = APIRouter()
+
+MAX_INT = 2**31 - 1
 
 
 def _get_status_code_for_error(error_code: ErrorCode) -> int:
@@ -81,16 +95,46 @@ async def get_avatar(
     )
 
 
+def _without_scope(ip_address: IPvAnyAddress) -> IPvAnyAddress:
+    if getattr(ip_address, "scope_id", None) is not None:
+        raise ValueError("addresses of a local network can't be used")
+    return ip_address
+
+
+@router.put("/api/v1/users/{user_id}/avatar", dependencies=[Depends(authorize_admin)])
+async def change_avatar(
+    user_id: Annotated[int, Path(gt=0, le=MAX_INT)],
+    ip_address: Annotated[IPvAnyAddress, AfterValidator(_without_scope), Form()],
+    file: UploadFile,
+    # Not every program tells it.
+    user_agent: Annotated[str, Form()] = "",
+) -> Response:
+    """The caller has to check that it's the player who sent it."""
+    try:
+        upload_id = await app.usecases.avatars.change(
+            await file.read(pictures.MAX_BYTES + 1),
+            Uploader(user_id, str(ip_address), user_agent),
+        )
+    except pictures.RefusedPicture as exc:
+        return JSONResponse({"code": exc.refusal.value}, status_code=422)
+    except (Busy, AlreadyLocked):
+        return JSONResponse({"code": "busy"}, status_code=503)
+    except NotStored:
+        return JSONResponse({"code": "service_unavailable"}, status_code=503)
+    except app.usecases.avatars.UserNotFound:
+        return JSONResponse({"code": "user_not_found"}, status_code=404)
+    return JSONResponse({"upload_id": upload_id})
+
+
 @router.delete("/api/v1/users/{user_id}/avatar")
 async def delete_avatar(
     user_id: int,
     authorization: AdminAuthorization = Depends(authorize_admin),
 ):
-    data = await app.usecases.images.delete_image(
-        image_type=ImageType.USER_AVATAR,
-        no_ext_file_name=f"{user_id}",
-        authorization=authorization,
-    )
+    try:
+        data = await app.usecases.avatars.remove(user_id, authorization)
+    except AlreadyLocked:
+        return Response(status_code=503)
     if isinstance(data, Error):
         return Response(
             status_code=_get_status_code_for_error(data.code),

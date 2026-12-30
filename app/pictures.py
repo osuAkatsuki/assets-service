@@ -160,17 +160,29 @@ def _with_profile_applied(colours: Image.Image, profile: bytes | None) -> Image.
 
 def square_webp(image: Image.Image, max_side: int) -> bytes:
     """Returns the middle of the picture as a WebP. It never gets bigger."""
+    square = _middle(image, max_side)
+    # Photos are smaller when lossy, and drawings and pixel art when they're exact.
+    return min(_webp(square, lossless=True), _webp(square, lossless=False), key=len)
+
+
+def square_png(image: Image.Image, max_side: int) -> bytes:
+    """Returns the middle of the picture as a PNG. It never gets bigger."""
+    content = io.BytesIO()
+    _middle(image, max_side).save(content, "PNG")
+    return content.getvalue()
+
+
+def _middle(image: Image.Image, max_side: int) -> Image.Image:
     side = min(image.size)
     left, top = (image.width - side) // 2, (image.height - side) // 2
     square = image.crop((left, top, left + side, top + side))
-    if side > max_side:
-        square = square.resize(
-            (max_side, max_side),
-            Image.Resampling.LANCZOS,
-            reducing_gap=2,
-        )
-    # Photos are smaller when lossy, and drawings and pixel art when they're exact.
-    return min(_webp(square, lossless=True), _webp(square, lossless=False), key=len)
+    if side <= max_side:
+        return square
+    return square.resize(
+        (max_side, max_side),
+        Image.Resampling.LANCZOS,
+        reducing_gap=2,
+    )
 
 
 def _webp(image: Image.Image, *, lossless: bool) -> bytes:

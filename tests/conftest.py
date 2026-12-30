@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import os
+from collections.abc import AsyncIterator
+from typing import Any
 from unittest import mock
 
 import botocore.exceptions
@@ -76,6 +80,16 @@ class Storage:
             "ETag": etag,
         }
 
+    async def put_object(self, *, Bucket: str, Key: str, Body: bytes, **_: str) -> None:
+        if self.broken:
+            raise _refusal(botocore.exceptions.ClientError, 500)
+        self.files[Key] = Body
+
+    async def delete_object(self, *, Bucket: str, Key: str) -> None:
+        if self.broken:
+            raise _refusal(botocore.exceptions.ClientError, 500)
+        self.files.pop(Key, None)
+
 
 def _refusal(
     kind: type[botocore.exceptions.ClientError],
@@ -108,6 +122,19 @@ class UploadStorage:
             raise _refusal(botocore.exceptions.ClientError, 500)
         self.files[f"{Bucket}/{Key}"] = file
 
+    async def delete_objects(
+        self,
+        *,
+        Bucket: str,
+        Delete: dict[str, Any],
+    ) -> dict[str, object]:
+        assert len(Delete["Objects"]) <= 1000
+        if Bucket == self.refused_bucket:
+            return {"Errors": Delete["Objects"]}
+        for file in Delete["Objects"]:
+            self.files.pop(f"{Bucket}/{file['Key']}", None)
+        return {}
+
 
 @pytest.fixture
 def upload_storage(monkeypatch: pytest.MonkeyPatch) -> UploadStorage:
@@ -116,9 +143,63 @@ def upload_storage(monkeypatch: pytest.MonkeyPatch) -> UploadStorage:
     return upload_storage
 
 
+class Database:
+    """Knows the queries about avatars, and forgets what a failed transaction did."""
+
+    def __init__(self) -> None:
+        self.uploads: list[dict[str, object]] = []
+        self.avatar_upload_ids: dict[object, object] = {1001: None}
+        self.locked: set[str] = set()
+
+    @contextlib.asynccontextmanager
+    async def connection(self) -> AsyncIterator[Database]:
+        yield self
+
+    async def fetch_val(self, query: str, values: dict[str, Any]) -> int:
+        name = values["name"]
+        if "RELEASE_LOCK" in query:
+            self.locked.remove(name)
+            return 1
+        if name in self.locked:
+            return 0
+        self.locked.add(name)
+        return 1
+
+    @contextlib.asynccontextmanager
+    async def transaction(self) -> AsyncIterator[None]:
+        before = list(self.uploads), dict(self.avatar_upload_ids)
+        try:
+            yield
+        except BaseException:
+            self.uploads, self.avatar_upload_ids = before
+            raise
+
+    async def fetch_all(
+        self,
+        query: str,
+        values: dict[str, object],
+    ) -> list[dict[str, object]]:
+        return [
+            upload
+            for upload in self.uploads
+            if upload["uploaded_by_user_id"] == values["user_id"]
+            and upload["type"] == values["type"]
+        ]
+
+    async def execute(self, query: str, values: dict[str, object]) -> int:
+        if "INSERT INTO uploads" in query:
+            self.uploads.append(values)
+            return 0
+        user_id = values["user_id"]
+        if user_id not in self.avatar_upload_ids:
+            return 0
+        self.avatar_upload_ids[user_id] = values.get("upload_id")
+        return 1
+
+
 @pytest.fixture
-def database(monkeypatch: pytest.MonkeyPatch) -> mock.Mock:
-    database = mock.Mock(execute=mock.AsyncMock())
+def database(monkeypatch: pytest.MonkeyPatch) -> Database:
+    database = Database()
     monkeypatch.setattr(app.clients, "database", database, raising=False)
     return database
 
