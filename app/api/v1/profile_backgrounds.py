@@ -4,14 +4,22 @@ from fastapi import APIRouter
 from fastapi import Depends
 from fastapi import Header
 from fastapi import Response
+from fastapi import UploadFile
 
-import app.usecases.images
+import app.usecases.profile_backgrounds
+from app import pictures
 from app.api.authorization import AdminAuthorization
 from app.api.authorization import authorize_admin
 from app.api.v1.responses import picture_response
+from app.api.v1.uploads import IPAddress
+from app.api.v1.uploads import PathId
+from app.api.v1.uploads import upload_response
+from app.api.v1.uploads import UserAgent
 from app.errors import Error
 from app.errors import ErrorCode
+from app.repositories.locks import AlreadyLocked
 from app.usecases.images import ImageType
+from app.usecases.uploads import Uploader
 
 router = APIRouter()
 
@@ -44,16 +52,34 @@ async def get_profile_background(
     )
 
 
+@router.put(
+    "/api/v1/users/{user_id}/profile-background",
+    dependencies=[Depends(authorize_admin)],
+)
+async def change_profile_background(
+    user_id: PathId,
+    ip_address: IPAddress,
+    file: UploadFile,
+    user_agent: UserAgent = "",
+) -> Response:
+    """The caller has to check that it's the player who sent it, and that they may have a background."""
+    return await upload_response(
+        app.usecases.profile_backgrounds.change(
+            await file.read(pictures.MAX_BYTES + 1),
+            Uploader(user_id, str(ip_address), user_agent),
+        ),
+    )
+
+
 @router.delete("/api/v1/users/{user_id}/profile-background")
 async def delete_profile_background(
     user_id: int,
     authorization: AdminAuthorization = Depends(authorize_admin),
 ):
-    data = await app.usecases.images.delete_image(
-        image_type=ImageType.USER_PROFILE_BACKGROUND,
-        no_ext_file_name=f"{user_id}",
-        authorization=authorization,
-    )
+    try:
+        data = await app.usecases.profile_backgrounds.remove(user_id, authorization)
+    except AlreadyLocked:
+        return Response(status_code=503)
     if isinstance(data, Error):
         return Response(
             status_code=_get_status_code_for_error(data.code),
