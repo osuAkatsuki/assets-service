@@ -1,0 +1,179 @@
+from __future__ import annotations
+
+import io
+import struct
+from dataclasses import dataclass
+from enum import Enum
+
+from PIL import ExifTags
+from PIL import Image
+from PIL import ImageCms
+
+# Players upload the pictures, so Pillow's decoders for rarer formats stay out of reach.
+FORMATS = ("PNG", "JPEG", "GIF", "WEBP")
+
+WEBP_CONTENT_TYPE = "image/webp"
+
+# The same limits as in akatsuki-api. Pictures take much more memory than their files.
+MAX_BYTES = 10 * 1024 * 1024
+MAX_SIDE = 4096
+MAX_PIXELS = 12_000_000
+# Far above what programs write, which is about 10. Each scan goes over the whole picture.
+MAX_JPEG_SCANS = 64
+JPEG_SCAN_MARKER = b"\xff\xda"
+
+# What Pillow raises for broken files
+UNREADABLE = (
+    OSError,
+    ValueError,
+    SyntaxError,
+    TypeError,
+    AttributeError,
+    AssertionError,
+    struct.error,
+)
+
+SRGB = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB"))
+
+# How to turn a photo upright, by how the camera was held
+TURNS = {
+    2: Image.Transpose.FLIP_LEFT_RIGHT,
+    3: Image.Transpose.ROTATE_180,
+    4: Image.Transpose.FLIP_TOP_BOTTOM,
+    5: Image.Transpose.TRANSPOSE,
+    6: Image.Transpose.ROTATE_270,
+    7: Image.Transpose.TRANSVERSE,
+    8: Image.Transpose.ROTATE_90,
+}
+
+
+class Refusal(str, Enum):
+    TOO_BIG = "too_big"
+    NOT_A_PICTURE = "not_a_picture"
+
+
+class RefusedPicture(Exception):
+    def __init__(self, refusal: Refusal) -> None:
+        super().__init__(refusal.value)
+        self.refusal = refusal
+
+
+@dataclass(frozen=True)
+class Picture:
+    # The right way up, in sRGB, and without anything else that was in the file. Of an animation, the first frame.
+    image: Image.Image
+    # As they are in the file
+    format: str
+    width: int
+    height: int
+
+
+def read(content: bytes) -> Picture:
+    """Raises `RefusedPicture` if it can't be used."""
+    if len(content) > MAX_BYTES:
+        raise RefusedPicture(Refusal.TOO_BIG)
+    try:
+        with Image.open(io.BytesIO(content), formats=FORMATS) as original:
+            # Some cameras put several pictures into a JPEG, which Pillow calls MPO. Any program can open it as a JPEG.
+            format = "JPEG" if original.format == "MPO" else original.format
+            if format not in FORMATS:
+                raise RefusedPicture(Refusal.NOT_A_PICTURE)
+            # Only the size was read until here.
+            if (
+                max(original.size) > MAX_SIDE
+                or original.width * original.height > MAX_PIXELS
+                or (
+                    format == "JPEG"
+                    and content.count(JPEG_SCAN_MARKER) > MAX_JPEG_SCANS
+                )
+            ):
+                raise RefusedPicture(Refusal.TOO_BIG)
+            return Picture(
+                image=_only_pixels(original),
+                format=format.lower(),
+                width=original.width,
+                height=original.height,
+            )
+    except Image.DecompressionBombError as exc:
+        raise RefusedPicture(Refusal.TOO_BIG) from exc
+    except UNREADABLE as exc:
+        raise RefusedPicture(Refusal.NOT_A_PICTURE) from exc
+
+
+def _only_pixels(original: Image.Image) -> Image.Image:
+    pixels = _in_srgb(original)
+    turn = TURNS.get(_orientation(original))
+    if turn is not None:
+        pixels = pixels.transpose(turn)
+    # Pillow writes what's left in here into new files.
+    pixels.info = {}
+    return pixels
+
+
+def _orientation(original: Image.Image) -> object:
+    try:
+        return original.getexif().get(ExifTags.Base.Orientation)
+    except UNREADABLE:
+        # The pixels can still be fine.
+        return None
+
+
+def _in_srgb(original: Image.Image) -> Image.Image:
+    alpha = (
+        original.convert("RGBA").getchannel("A")
+        if original.has_transparency_data
+        else None
+    )
+    if original.mode.startswith("I"):
+        # 16 bits of gray, which Pillow would cut off at 255
+        colours = original.point(lambda value: value / 256).convert("L")
+    elif original.mode == "LA":
+        colours = original.convert("L")
+    elif original.mode in ("L", "CMYK"):
+        colours = original
+    else:
+        colours = original.convert("RGB")
+
+    pixels = _with_profile_applied(colours, original.info.get("icc_profile"))
+    if alpha is not None:
+        pixels.putalpha(alpha)
+    return pixels
+
+
+def _with_profile_applied(colours: Image.Image, profile: bytes | None) -> Image.Image:
+    if profile:
+        try:
+            converted = ImageCms.profileToProfile(
+                colours,
+                ImageCms.ImageCmsProfile(io.BytesIO(profile)),
+                SRGB,
+                outputMode="RGB",
+            )
+        except (ImageCms.PyCMSError, *UNREADABLE):
+            # Players can put anything in there. Without it, the colours are only a bit off.
+            pass
+        else:
+            assert converted is not None
+            return converted
+    return colours.convert("RGB")
+
+
+def square_webp(image: Image.Image, max_side: int) -> bytes:
+    """Returns the middle of the picture as a WebP. It never gets bigger."""
+    side = min(image.size)
+    left, top = (image.width - side) // 2, (image.height - side) // 2
+    square = image.crop((left, top, left + side, top + side))
+    if side > max_side:
+        square = square.resize(
+            (max_side, max_side),
+            Image.Resampling.LANCZOS,
+            reducing_gap=2,
+        )
+    # Photos are smaller when lossy, and drawings and pixel art when they're exact.
+    return min(_webp(square, lossless=True), _webp(square, lossless=False), key=len)
+
+
+def _webp(image: Image.Image, *, lossless: bool) -> bytes:
+    content = io.BytesIO()
+    image.save(content, "WEBP", quality=80, lossless=lossless)
+    return content.getvalue()
