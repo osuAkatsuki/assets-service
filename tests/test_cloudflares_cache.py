@@ -81,19 +81,27 @@ def test_cloudflare_keeps_no_failures(client: TestClient, storage: Storage) -> N
         assert FOR_CLOUDFLARE not in response.headers
 
 
+@pytest.mark.parametrize(
+    ("uploads", "cleared"),
+    [
+        (100, {f"media.akatsuki.gg/uploads/{number}/" for number in range(100)}),
+        # Everybody's, as there are too many for one request
+        (101, {"media.akatsuki.gg/uploads/"}),
+    ],
+)
 def test_removing_clears_every_avatar_the_player_had(
     client: TestClient,
     upload_storage: UploadStorage,
     database: Database,
     cloudflare: Cloudflare,
+    uploads: int,
+    cleared: set[str],
 ) -> None:
     upload(client, picture((10, 10)))
     (row,) = database.uploads
-    database.uploads += [{**row, "id": str(number)} for number in range(250)]
+    database.uploads[:] = [{**row, "id": str(number)} for number in range(uploads)]
     assert client.delete(ADDRESS, headers=AUTHORIZATION).status_code == 204
-    assert {item for kind, item in cloudflare.cleared if kind == "prefixes"} == {
-        f"media.akatsuki.gg/uploads/{row['id']}/" for row in database.uploads
-    }
+    assert {item for kind, item in cloudflare.cleared if kind == "prefixes"} == cleared
 
 
 def test_a_change_can_be_tried_again_if_cloudflare_fails(
@@ -114,11 +122,14 @@ def test_a_removal_can_be_tried_again_if_cloudflare_fails(
     upload_storage: UploadStorage,
     database: Database,
     cloudflare: Cloudflare,
+    storage: Storage,
     kind: str,
 ) -> None:
     upload(client, picture((10, 10)))
     cloudflare.refused_kind = kind
     assert client.delete(ADDRESS, headers=AUTHORIZATION).status_code == 503
+    assert "avatars/1001.png" not in storage.files
+    assert not [name for name in upload_storage.files if name.startswith("public/")]
     cloudflare.refused_kind = None
     cloudflare.cleared.clear()
     assert client.delete(ADDRESS, headers=AUTHORIZATION).status_code == 204

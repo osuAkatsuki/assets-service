@@ -18,6 +18,7 @@ from app.repositories.locks import only_one
 from app.repositories.uploads import UploadType
 from app.usecases.images import delete_image
 from app.usecases.images import ImageType
+from app.usecases.uploads import clear_public_files_from_cache
 from app.usecases.uploads import delete_public_files
 from app.usecases.uploads import NotStored
 from app.usecases.uploads import open_picture
@@ -133,7 +134,10 @@ async def remove(user_id: int, authorization: AbstractAuthorization) -> None | E
         )
         if error is not None:
             return error
-        if not await cloudflare.clear_cache("tags", [cache_tag(user_id)]):
+        if not (
+            await cloudflare.clear_cache("tags", [cache_tag(user_id)])
+            and await clear_public_files_from_cache(upload_ids)
+        ):
             return Error("Service Unavailable", ErrorCode.SERVICE_UNAVAILABLE)
         await users.clear_avatar_upload_id(user_id)
         return None
