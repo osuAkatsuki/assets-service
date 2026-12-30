@@ -44,7 +44,6 @@ os.environ["DEFAULT_AVATAR_FILENAME"] = "default.png"
 
 import app.api.v1.responses
 import app.clients
-from app.thumbnail_cache import ThumbnailCache
 from main import asgi_app
 
 
@@ -107,11 +106,6 @@ def _refusal(
 def storage(monkeypatch: pytest.MonkeyPatch) -> Storage:
     storage = Storage()
     monkeypatch.setattr(app.clients, "s3_client", storage, raising=False)
-    monkeypatch.setattr(
-        app.api.v1.responses,
-        "thumbnail_cache",
-        ThumbnailCache(max_bytes=1024 * 1024),
-    )
     return storage
 
 

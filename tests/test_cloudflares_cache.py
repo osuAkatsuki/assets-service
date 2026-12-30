@@ -47,7 +47,7 @@ def test_cloudflare_keeps_what_a_change_clears(
     assert ("tags", kept.headers["cache-tag"]) in cloudflare.cleared
 
 
-@pytest.mark.parametrize("path", ["1001.png", "136/1001", "256/1001", "nobody"])
+@pytest.mark.parametrize("path", ["1001.png", "nobody"])
 def test_cloudflare_only_keeps_what_the_game_asks_for(
     client: TestClient,
     path: str,
