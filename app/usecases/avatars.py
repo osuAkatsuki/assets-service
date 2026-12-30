@@ -7,6 +7,7 @@ from PIL import Image
 
 import app.clients
 from app import pictures
+from app.adapters import cloudflare
 from app.adapters import s3
 from app.api.authorization import AbstractAuthorization
 from app.errors import Error
@@ -17,6 +18,7 @@ from app.repositories.locks import only_one
 from app.repositories.uploads import UploadType
 from app.usecases.images import delete_image
 from app.usecases.images import ImageType
+from app.usecases.uploads import clear_public_files_from_cache
 from app.usecases.uploads import delete_public_files
 from app.usecases.uploads import NotStored
 from app.usecases.uploads import open_picture
@@ -71,6 +73,15 @@ async def change(content: bytes, uploader: Uploader) -> str:
             content_type="image/png",
         ):
             raise NotStored
+        # Not by tag: one player who changes avatars all the time would soon use up what our plan allows for everybody.
+        if not await cloudflare.clear_cache(
+            "files",
+            [
+                f"{scheme}://a.akatsuki.gg/{uploader.user_id}"
+                for scheme in ("https", "http")
+            ],
+        ):
+            raise NotStored
 
     logging.info(
         "Changed an avatar",
@@ -109,5 +120,10 @@ async def remove(user_id: int, authorization: AbstractAuthorization) -> None | E
         )
         if error is not None:
             return error
+        if not (
+            await cloudflare.clear_cache("tags", [f"avatar-{user_id}"])
+            and await clear_public_files_from_cache(upload_ids)
+        ):
+            return Error("Service Unavailable", ErrorCode.SERVICE_UNAVAILABLE)
         await users.clear_avatar_upload_id(user_id)
         return None

@@ -28,6 +28,8 @@ for name in (
     "R2_ENDPOINT_URL",
     "R2_BUCKET_NAME",
     "R2_ORIGINALS_BUCKET_NAME",
+    "CLOUDFLARE_ZONE_ID",
+    "CLOUDFLARE_CACHE_TOKEN",
     "DB_USER",
     "DB_PASS",
     "DB_HOST",
@@ -144,6 +146,35 @@ def upload_storage(monkeypatch: pytest.MonkeyPatch) -> UploadStorage:
     upload_storage = UploadStorage()
     monkeypatch.setattr(app.clients, "r2_client", upload_storage, raising=False)
     return upload_storage
+
+
+class Cloudflare:
+    """Remembers what was cleared from its cache."""
+
+    def __init__(self) -> None:
+        self.cleared: list[tuple[str, str]] = []
+        self.refused_kind: str | None = None
+
+    @contextlib.asynccontextmanager
+    async def post(self, path: str, json: dict[str, list[str]]) -> AsyncIterator[Any]:
+        assert path == "zones/test/purge_cache"
+        ((kind, items),) = json.items()
+        assert 0 < len(items) <= 100
+        is_allowed = kind != self.refused_kind
+        if is_allowed:
+            self.cleared += [(kind, item) for item in items]
+        yield mock.Mock(
+            ok=is_allowed,
+            status=200 if is_allowed else 429,
+            text=mock.AsyncMock(return_value="{}"),
+        )
+
+
+@pytest.fixture(autouse=True)
+def cloudflare(monkeypatch: pytest.MonkeyPatch) -> Cloudflare:
+    cloudflare = Cloudflare()
+    monkeypatch.setattr(app.clients, "cloudflare_client", cloudflare, raising=False)
+    return cloudflare
 
 
 class Database:

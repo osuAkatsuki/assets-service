@@ -11,9 +11,13 @@ from PIL import Image
 
 import settings
 from app import pictures
+from app.adapters import cloudflare
 from app.adapters import r2
 from app.repositories.uploads import Upload
 from app.repositories.uploads import UploadType
+
+# Where Cloudflare serves the public bucket
+PUBLIC_HOST = "media.akatsuki.gg"
 
 # An upload never changes. A new picture is a new upload, with another address.
 KEEP_FOREVER = "public, max-age=31536000, immutable"
@@ -128,6 +132,15 @@ async def delete_public_files(upload_ids: list[str], sizes: tuple[int, ...]) -> 
         settings.R2_BUCKET_NAME,
         [_public_key(upload_id, size) for upload_id in upload_ids for size in sizes],
     )
+
+
+async def clear_public_files_from_cache(upload_ids: list[str]) -> bool:
+    """Returns whether Cloudflare doesn't keep them anymore. Delete them first."""
+    folders = [f"{PUBLIC_HOST}/uploads/{upload_id}/" for upload_id in upload_ids]
+    if len(folders) > cloudflare.MAX_ITEMS_AT_ONCE:
+        # Always a single request, as our plan allows few of them. Cloudflare gets everybody else's again from R2.
+        folders = [f"{PUBLIC_HOST}/uploads/"]
+    return await cloudflare.clear_cache("prefixes", folders)
 
 
 def _public_key(upload_id: str, size: int) -> str:

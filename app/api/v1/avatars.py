@@ -1,4 +1,5 @@
 import logging
+import re
 from typing import Annotated
 
 from fastapi import APIRouter
@@ -6,6 +7,7 @@ from fastapi import Depends
 from fastapi import Form
 from fastapi import Header
 from fastapi import Path
+from fastapi import Request
 from fastapi import Response
 from fastapi import UploadFile
 from fastapi.responses import JSONResponse
@@ -77,22 +79,31 @@ async def get_small_avatar(
 
 @router.get("/public/api/v1/avatars/{file_path:path}")
 async def get_avatar(
+    request: Request,
     file_path: str,
     if_none_match: str | None = Header(None),
 ):
     if ".." in file_path or "/" in file_path:
         return Response(status_code=404)
 
-    if not file_path.endswith(".png"):
-        file_path += ".png"
-
-    return await picture_response(
+    file_name = file_path if file_path.endswith(".png") else f"{file_path}.png"
+    response = await picture_response(
         directory=ImageType.USER_AVATAR.get_s3_folder(),
-        file_name=file_path,
+        file_name=file_name,
         # Most players never choose an avatar, so there's one for all of them.
         default_file_name=settings.DEFAULT_AVATAR_FILENAME,
         known_etag=if_none_match,
     )
+    if (
+        response.status_code in (200, 304)
+        and re.fullmatch(r"[0-9]+", file_path)
+        # Cloudflare keeps a copy for each website that asks from a script, and a change wouldn't clear those.
+        and "origin" not in request.headers
+    ):
+        # The game asks for the same avatars again and again. Changing or removing one clears it from Cloudflare.
+        response.headers["Cloudflare-CDN-Cache-Control"] = "public, max-age=31536000"
+        response.headers["Cache-Tag"] = f"avatar-{file_path}"
+    return response
 
 
 def _without_scope(ip_address: IPvAnyAddress) -> IPvAnyAddress:

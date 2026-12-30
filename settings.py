@@ -32,6 +32,10 @@ R2_BUCKET_NAME = os.environ["R2_BUCKET_NAME"]
 # be public.
 R2_ORIGINALS_BUCKET_NAME = os.environ["R2_ORIGINALS_BUCKET_NAME"]
 
+# For clearing the cache when a player's picture changes. The token can't do anything else.
+CLOUDFLARE_ZONE_ID = os.environ["CLOUDFLARE_ZONE_ID"]
+CLOUDFLARE_CACHE_TOKEN = os.environ["CLOUDFLARE_CACHE_TOKEN"]
+
 DB_USER = os.environ["DB_USER"]
 DB_PASS = os.environ["DB_PASS"]
 DB_HOST = os.environ["DB_HOST"]

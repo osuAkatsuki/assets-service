@@ -14,7 +14,9 @@ The small ones are made when they're first asked for, and kept in memory, up to 
 the avatar changed. Those that are animated, or that can't be read, are sent as they were
 stored.
 
-For performance reasons, eventually this should likely be redesigned to proxy to a CDN.
+Cloudflare keeps those that the game uses for a year, and only asks this service for the ones it doesn't have. Changing or
+removing an avatar clears it there. Cloudflare also keeps the default avatar for each player who has none, so after replacing that file, clear
+everything of `a.akatsuki.gg` in Cloudflare's dashboard (Caching → Configuration → Custom Purge → Hostname).
 
 ## Changing avatars
 
