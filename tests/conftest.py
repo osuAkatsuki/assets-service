@@ -4,6 +4,8 @@ import asyncio
 import contextlib
 import os
 from collections.abc import AsyncIterator
+from datetime import datetime
+from datetime import UTC
 from typing import Any
 from unittest import mock
 
@@ -78,6 +80,7 @@ class Storage:
             "Body": mock.Mock(read=mock.AsyncMock(return_value=body)),
             "ContentType": "image/png",
             "ETag": etag,
+            "LastModified": datetime(2023, 5, 6, 7, 8, 9, tzinfo=UTC),
         }
 
     async def put_object(self, *, Bucket: str, Key: str, Body: bytes, **_: str) -> None:
@@ -147,8 +150,8 @@ class Database:
     """Knows the queries about avatars, and forgets what a failed transaction did."""
 
     def __init__(self) -> None:
-        self.uploads: list[dict[str, object]] = []
-        self.avatar_upload_ids: dict[object, object] = {1001: None}
+        self.uploads: list[dict[str, Any]] = []
+        self.avatar_upload_ids: dict[int, str | None] = {1001: None}
         self.locked: set[str] = set()
 
     @contextlib.asynccontextmanager
@@ -177,8 +180,19 @@ class Database:
     async def fetch_all(
         self,
         query: str,
-        values: dict[str, object],
-    ) -> list[dict[str, object]]:
+        values: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        if "FROM users" in query:
+            after = [id_ for id_ in self.avatar_upload_ids if id_ > values["after_id"]]
+            return [{"id": id_} for id_ in sorted(after)[: values["limit"]]]
+        if "BETWEEN" in query:
+            return [
+                upload
+                for upload in self.uploads
+                if values["first_id"]
+                <= upload["uploaded_by_user_id"]
+                <= values["last_id"]
+            ]
         return [
             upload
             for upload in self.uploads
@@ -186,9 +200,9 @@ class Database:
             and upload["type"] == values["type"]
         ]
 
-    async def execute(self, query: str, values: dict[str, object]) -> int:
+    async def execute(self, query: str, values: dict[str, Any]) -> int:
         if "INSERT INTO uploads" in query:
-            self.uploads.append(values)
+            self.uploads.append({"type": "avatar", **values})
             return 0
         user_id = values["user_id"]
         if user_id not in self.avatar_upload_ids:

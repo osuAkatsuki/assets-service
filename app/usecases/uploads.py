@@ -90,8 +90,9 @@ def _open_picture(
 
 
 async def store_files(
-    upload: Upload,
+    upload_id: str,
     original: bytes,
+    original_format: str,
     webp_by_size: dict[int, bytes],
 ) -> None:
     """
@@ -101,15 +102,15 @@ async def store_files(
     stored = await asyncio.gather(
         r2.put(
             settings.R2_ORIGINALS_BUCKET_NAME,
-            upload.id,
+            upload_id,
             original,
-            f"image/{upload.original_format}",
+            f"image/{original_format}",
             KEEP_NOWHERE,
         ),
         *(
             r2.put(
                 settings.R2_BUCKET_NAME,
-                _public_key(upload.id, size),
+                _public_key(upload_id, size),
                 webp,
                 pictures.WEBP_CONTENT_TYPE,
                 KEEP_FOREVER,

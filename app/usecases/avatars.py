@@ -50,8 +50,13 @@ async def change(content: bytes, uploader: Uploader) -> str:
         uploader,
         _resize,
     )
-    async with only_one(_lock_name(uploader.user_id)):
-        await store_files(upload, content, resized.webp_by_size)
+    async with only_one(lock_name(uploader.user_id)):
+        await store_files(
+            upload.id,
+            content,
+            upload.original_format,
+            resized.webp_by_size,
+        )
         async with app.clients.database.transaction():
             await uploads.create(upload)
             if not await users.set_avatar_upload_id(uploader.user_id, upload.id):
@@ -74,7 +79,7 @@ async def change(content: bytes, uploader: Uploader) -> str:
     return upload.id
 
 
-def _lock_name(user_id: int) -> str:
+def lock_name(user_id: int) -> str:
     """
     An avatar is in the database and in two storages. With one change at a time for each player, those always agree.
     """
@@ -93,7 +98,7 @@ async def remove(user_id: int, authorization: AbstractAuthorization) -> None | E
     Also takes down the avatars that the player had before, whose addresses somebody may still have. Raises
     `AlreadyLocked` if it's worth trying again.
     """
-    async with only_one(_lock_name(user_id)):
+    async with only_one(lock_name(user_id)):
         upload_ids = await uploads.fetch_ids_of_user(user_id, UploadType.AVATAR)
         if not await delete_public_files(upload_ids, SIZES):
             return Error("Service Unavailable", ErrorCode.SERVICE_UNAVAILABLE)

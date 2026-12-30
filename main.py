@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 import atexit
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from urllib.parse import quote
 
 import aiobotocore.session
 import uvicorn
+from aiobotocore.config import AioConfig
 from databases import Database
 from databases import DatabaseURL
 from fastapi import FastAPI
@@ -17,7 +19,7 @@ from app.api.v1 import avatars as avatars_v1
 from app.api.v1 import profile_backgrounds as profile_backgrounds_v1
 
 
-def create_database() -> Database:
+def create_database(max_connections: int) -> Database:
     url = DatabaseURL("mysql+aiomysql://").replace(
         username=quote(settings.DB_USER, safe=""),
         password=quote(settings.DB_PASS, safe=""),
@@ -26,12 +28,18 @@ def create_database() -> Database:
         database=settings.DB_NAME,
     )
     # Without a minimum, it only connects once a player changes a picture. Pictures are served without the database.
-    return Database(url, min_size=0, max_size=5, pool_recycle=60 * 60)
+    return Database(url, min_size=0, max_size=max_connections, pool_recycle=60 * 60)
 
 
 @asynccontextmanager
-async def lifespan(asgi_app: FastAPI):
+async def connected_clients(
+    *,
+    storage_connections: int = 10,
+    database_connections: int = 5,
+) -> AsyncIterator[None]:
+    """`storage_connections` is for each of the two storages."""
     session = aiobotocore.session.get_session()
+    config = AioConfig(max_pool_connections=storage_connections)
 
     async with (
         session.create_client(
@@ -40,6 +48,7 @@ async def lifespan(asgi_app: FastAPI):
             aws_access_key_id=settings.AWS_S3_ACCESS_KEY_ID,
             aws_secret_access_key=settings.AWS_S3_SECRET_ACCESS_KEY,
             endpoint_url=settings.AWS_S3_ENDPOINT_URL,
+            config=config,
         ) as app.clients.s3_client,
         session.create_client(
             service_name="s3",
@@ -47,9 +56,16 @@ async def lifespan(asgi_app: FastAPI):
             aws_access_key_id=settings.R2_ACCESS_KEY_ID,
             aws_secret_access_key=settings.R2_SECRET_ACCESS_KEY,
             endpoint_url=settings.R2_ENDPOINT_URL,
+            config=config,
         ) as app.clients.r2_client,
-        create_database() as app.clients.database,
+        create_database(database_connections) as app.clients.database,
     ):
+        yield
+
+
+@asynccontextmanager
+async def lifespan(asgi_app: FastAPI) -> AsyncIterator[None]:
+    async with connected_clients():
         yield
 
 
