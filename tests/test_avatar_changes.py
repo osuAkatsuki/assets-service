@@ -477,6 +477,8 @@ def test_removing_an_avatar_can_be_tried_again(
     else:
         game_storage.broken = True
     assert client.delete(ADDRESS, headers=AUTHORIZATION).status_code == 503
+    # Otherwise the website would show a picture that may be gone.
+    assert database.avatar_upload_ids == {PLAYER: None}
 
     upload_storage.refused_bucket = None
     game_storage.broken = False

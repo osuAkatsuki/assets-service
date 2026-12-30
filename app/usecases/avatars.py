@@ -111,6 +111,8 @@ async def remove(user_id: int, authorization: AbstractAuthorization) -> None | E
     """
     async with only_one(lock_name(user_id)):
         upload_ids = await uploads.fetch_ids_of_user(user_id, UploadType.AVATAR)
+        # First, so that the player never shows an avatar whose files are gone.
+        await users.clear_avatar_upload_id(user_id)
         if not await delete_public_files(upload_ids, SIZES):
             return Error("Service Unavailable", ErrorCode.SERVICE_UNAVAILABLE)
         error = await delete_image(
@@ -125,5 +127,4 @@ async def remove(user_id: int, authorization: AbstractAuthorization) -> None | E
             and await clear_public_files_from_cache(upload_ids)
         ):
             return Error("Service Unavailable", ErrorCode.SERVICE_UNAVAILABLE)
-        await users.clear_avatar_upload_id(user_id)
         return None
